@@ -161,8 +161,13 @@ export class EntityMappingSync {
     if (entityId.startsWith("sensor.")) {
       const companions = r.composedTemperatureCompanions(entityId);
       return companions
-        ? [companions.humidityEntityId, companions.pressureEntityId].map(
-            (id) => (id && r.initialStateIncludingUnfiltered(id) ? id : null),
+        ? [
+            companions.humidityEntityId,
+            companions.pressureEntityId,
+            companions.illuminanceEntityId,
+            companions.occupancyEntityId,
+          ].map((id) =>
+            id && r.initialStateIncludingUnfiltered(id) ? id : null,
           )
         : null;
     }
@@ -244,13 +249,19 @@ export class EntityMappingSync {
       const grouped = isFan
         ? undefined
         : this.registry.composedTemperatureCompanions(entityId);
-      const sources = [grouped?.humidityEntityId, grouped?.pressureEntityId];
-      const kept = storedCompanions.map((id, i) => {
-        if (typeof id !== "string") return slots[i];
+      const sources = [
+        grouped?.humidityEntityId,
+        grouped?.pressureEntityId,
+        grouped?.illuminanceEntityId,
+        grouped?.occupancyEntityId,
+      ];
+      const kept = slots.map((slot, i) => {
+        const id = storedCompanions[i];
+        if (typeof id !== "string") return slot;
         const keep = isFan
           ? this.stillOnDevice(id, deviceId)
-          : slots[i] == null && id === sources[i];
-        return keep ? id : slots[i];
+          : slot == null && id === sources[i];
+        return keep ? id : slot;
       });
       if (kept.some((id) => id != null)) {
         const live = parseTuple(fingerprint);

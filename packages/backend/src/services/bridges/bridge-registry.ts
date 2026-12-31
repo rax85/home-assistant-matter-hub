@@ -67,16 +67,45 @@ interface FilterDeviceClass {
   >;
 }
 
-type TemperatureCompanions = {
+export type TemperatureCompanions = {
   humidityEntityId?: string;
   pressureEntityId?: string;
+  illuminanceEntityId?: string;
+  occupancyEntityId?: string;
 };
 
 type TemperatureSource = {
   entity: HomeAssistantEntityRegistry;
   mapping: EntityMappingConfig | undefined;
   compose: boolean;
+  allowAuto: boolean;
+  rank: 0 | 1 | 2;
 };
+
+const AUXILIARY_TEMP_RE =
+  /(?:^|[_\s.-])(dew[_\s.-]?point|dewpoint|internal|chip|cpu|processor|board|case|mcu|target|setpoint)(?:$|[_\s.-])/i;
+const AMBIENT_AIR_TEMP_RE = /(?:^|[_\s.-])air[_\s.-]?temp/i;
+const OCCUPANCY_BINARY_CLASSES = new Set([
+  "motion",
+  "occupancy",
+  "presence",
+  "moving",
+]);
+
+function temperatureAnchorRank(
+  entity: HomeAssistantEntityRegistry,
+  state?: HomeAssistantEntityState,
+): 0 | 1 | 2 {
+  const labels = [
+    entity.entity_id,
+    entity.original_name,
+    entity.name,
+    state?.attributes?.friendly_name,
+  ].filter((s): s is string => typeof s === "string" && s.length > 0);
+  if (labels.some((s) => AUXILIARY_TEMP_RE.test(s))) return 2;
+  if (labels.some((s) => AMBIENT_AIR_TEMP_RE.test(s))) return 0;
+  return 1;
+}
 
 // What one refresh collects while it resolves companions.
 type CompanionPass = {
@@ -461,17 +490,17 @@ export class BridgeRegistry {
    */
   isAutoBatteryMappingEnabled(): boolean {
     return (
-      this.dataProvider.featureFlags?.autoBatteryMapping === true ||
-      this.dataProvider.featureFlags?.autoComposedDevices === true
+      this.dataProvider.featureFlags?.autoBatteryMapping !== false ||
+      this.isAutoComposedDevicesEnabled()
     );
   }
 
   /**
    * Check if auto composed devices mode is enabled.
-   * Groups temperature, humidity and pressure under a BridgedNodeEndpoint.
+   * Groups temperature, humidity, pressure, illuminance and occupancy under a BridgedNodeEndpoint.
    */
   isAutoComposedDevicesEnabled(): boolean {
-    return this.dataProvider.featureFlags?.autoComposedDevices === true;
+    return this.dataProvider.featureFlags?.autoComposedDevices !== false;
   }
 
   /**
@@ -1139,27 +1168,93 @@ export class BridgeRegistry {
           });
         });
 
-        const temperatures = values(selected).flatMap((entity) => {
-          const entityId = entity.entity_id;
-          if (
-            !entityId.startsWith("sensor.") ||
-            deviceClasses.get(entityId)?.value !== SensorDeviceClass.temperature
-          ) {
-            return [];
+        const userComposedSubs = new Set<string>();
+        const airPurifierDevices = new Set<string>();
+        const airPurifierTemps = new Set<string>();
+        if (mappingOf) {
+          for (const eid of Object.keys(this.registry.entities)) {
+            const m = mappingOf(eid);
+            if (!m || m.disabled) continue;
+            if (m.composedEntities?.length) {
+              for (const sub of m.composedEntities) {
+                if (sub.entityId) userComposedSubs.add(sub.entityId);
+              }
+            }
           }
-          const mapping = mappingOf?.(entityId);
-          if (mapping?.disabled) return [];
-          return [
-            {
+        }
+        for (const entity of values(selected)) {
+          if (!entity.entity_id.startsWith("fan.")) continue;
+          const m = mappingOf?.(entity.entity_id);
+          if (m?.disabled) continue;
+          if ((m?.matterDeviceType ?? "fan") !== "air_purifier") continue;
+          if (m?.temperatureEntity) {
+            airPurifierTemps.add(m.temperatureEntity);
+          } else if (entity.device_id) {
+            airPurifierDevices.add(entity.device_id);
+          }
+        }
+
+        const ambientTempDevices = new Set<string>();
+        for (const entity of values(this.registry.entities)) {
+          if (
+            entity.disabled_by != null ||
+            !entity.device_id ||
+            !entity.entity_id.startsWith("sensor.")
+          ) {
+            continue;
+          }
+          if (
+            deviceClasses.get(entity.entity_id)?.value ===
+              SensorDeviceClass.temperature &&
+            temperatureAnchorRank(
               entity,
-              mapping,
-              compose:
-                !standalone &&
-                this.isAutoComposedDevicesEnabled() &&
-                !mapping?.composedEntities?.length,
-            },
-          ];
-        });
+              this.registry.states[entity.entity_id],
+            ) < 2
+          ) {
+            ambientTempDevices.add(entity.device_id);
+          }
+        }
+
+        const temperatures = values(selected)
+          .flatMap((entity): TemperatureSource[] => {
+            const entityId = entity.entity_id;
+            if (
+              !entityId.startsWith("sensor.") ||
+              deviceClasses.get(entityId)?.value !==
+                SensorDeviceClass.temperature
+            ) {
+              return [];
+            }
+            const mapping = mappingOf?.(entityId);
+            if (mapping?.disabled) return [];
+            const rank = temperatureAnchorRank(
+              entity,
+              this.registry.states[entityId],
+            );
+            const allowAuto = !(
+              rank === 2 &&
+              entity.device_id &&
+              ambientTempDevices.has(entity.device_id)
+            );
+            const yieldedToOtherComposed =
+              userComposedSubs.has(entityId) ||
+              airPurifierTemps.has(entityId) ||
+              (!!entity.device_id && airPurifierDevices.has(entity.device_id));
+            return [
+              {
+                entity,
+                mapping,
+                compose:
+                  !standalone &&
+                  this.isAutoComposedDevicesEnabled() &&
+                  !mapping?.composedEntities?.length &&
+                  !yieldedToOtherComposed,
+                allowAuto,
+                rank,
+              },
+            ];
+          })
+          .sort((a, b) => a.rank - b.rank);
         const pass: CompanionPass = {
           mappingOf,
           deviceClasses,
@@ -1190,8 +1285,35 @@ export class BridgeRegistry {
             SensorDeviceClass.pressure,
             pass,
           );
-          if (temperature.compose && (humidityEntityId || pressureEntityId)) {
-            grouped.set(entityId, { humidityEntityId, pressureEntityId });
+          const illuminanceEntityId = this.resolveAutoDeviceSibling(
+            temperature,
+            "illuminance",
+            pass,
+            userComposedSubs,
+          );
+          const occupancyEntityId = this.resolveAutoDeviceSibling(
+            temperature,
+            "occupancy",
+            pass,
+            userComposedSubs,
+          );
+          if (
+            temperature.compose &&
+            (humidityEntityId ||
+              pressureEntityId ||
+              illuminanceEntityId ||
+              occupancyEntityId)
+          ) {
+            const companions: TemperatureCompanions = {};
+            if (humidityEntityId)
+              companions.humidityEntityId = humidityEntityId;
+            if (pressureEntityId)
+              companions.pressureEntityId = pressureEntityId;
+            if (illuminanceEntityId)
+              companions.illuminanceEntityId = illuminanceEntityId;
+            if (occupancyEntityId)
+              companions.occupancyEntityId = occupancyEntityId;
+            grouped.set(entityId, companions);
           }
         }
         return selected;
@@ -1236,7 +1358,7 @@ export class BridgeRegistry {
   // The humidity or pressure sensor that goes with one temperature sensor.
   // Composed claims it as a child, separate adds it to the bridge entities.
   private resolveCompanion(
-    { entity, mapping, compose }: TemperatureSource,
+    { entity, mapping, compose, allowAuto }: TemperatureSource,
     expected: SensorDeviceClass.humidity | SensorDeviceClass.pressure,
     pass: CompanionPass,
   ): string | undefined {
@@ -1245,9 +1367,11 @@ export class BridgeRegistry {
     const manualId = isHumidity
       ? mapping?.humidityEntity
       : mapping?.pressureEntity;
-    const auto = isHumidity
-      ? this.isAutoHumidityMappingEnabled()
-      : this.isAutoPressureMappingEnabled();
+    const auto =
+      allowAuto &&
+      (isHumidity
+        ? this.isAutoHumidityMappingEnabled()
+        : this.isAutoPressureMappingEnabled());
     const previous = this._temperatureCompanions.get(entityId);
     const previousId = isHumidity
       ? previous?.humidityEntityId
@@ -1337,6 +1461,78 @@ export class BridgeRegistry {
         blocked !== undefined,
         !manualId,
       );
+    }
+    return undefined;
+  }
+
+  // Same-device illuminance or motion/occupancy sibling for a composed
+  // multi-sensor (e.g. Z-Wave 4-in-1 / 6-in-1 sensors). Honors HA visibility,
+  // bridge exclude rules, per-entity disable, and user-composed primaries.
+  private resolveAutoDeviceSibling(
+    { entity, compose, allowAuto }: TemperatureSource,
+    kind: "illuminance" | "occupancy",
+    pass: CompanionPass,
+    userComposedSubs: ReadonlySet<string>,
+  ): string | undefined {
+    if (!compose || !allowAuto || !entity.device_id) return undefined;
+    const entityId = entity.entity_id;
+    const previous = this._temperatureCompanions.get(entityId);
+    const previousId =
+      kind === "illuminance"
+        ? previous?.illuminanceEntityId
+        : previous?.occupancyEntityId;
+    const prior = previousId ? this.registry.entities[previousId] : undefined;
+    const sameDevice = this.entitiesOfDevice(entity.device_id);
+    const candidates =
+      prior && prior.device_id === entity.device_id
+        ? [prior, ...sameDevice]
+        : sameDevice;
+
+    for (const source of candidates) {
+      if (
+        !source ||
+        source.disabled_by != null ||
+        !this.isVisibleEntity(source)
+      )
+        continue;
+      const id = source.entity_id;
+      if (id === entityId || pass.claimed.has(id) || userComposedSubs.has(id))
+        continue;
+      const actualClass = pass.deviceClasses.get(id)?.value;
+      const matches =
+        kind === "illuminance"
+          ? id.startsWith("sensor.") &&
+            actualClass === SensorDeviceClass.illuminance
+          : id.startsWith("binary_sensor.") &&
+            actualClass != null &&
+            OCCUPANCY_BINARY_CLASSES.has(actualClass);
+      if (!matches) continue;
+
+      const sourceMapping = pass.mappingOf?.(id);
+      if (sourceMapping?.disabled || sourceMapping?.composedEntities?.length)
+        continue;
+      const expectedType =
+        kind === "illuminance" ? "light_sensor" : "occupancy_sensor";
+      if (
+        sourceMapping?.matterDeviceType &&
+        sourceMapping.matterDeviceType !== expectedType
+      ) {
+        continue;
+      }
+      if (
+        testMatchers(
+          this.dataProvider.filter.exclude,
+          this.registry.devices[source.device_id],
+          source,
+          "any",
+          { attributes: { device_class: actualClass } },
+          this.registry.labels,
+        )
+      ) {
+        continue;
+      }
+      pass.claimed.add(id);
+      return id;
     }
     return undefined;
   }

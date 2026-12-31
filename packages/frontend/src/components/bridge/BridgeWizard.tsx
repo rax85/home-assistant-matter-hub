@@ -723,7 +723,11 @@ export function BridgeWizard({ open, onClose, onComplete }: BridgeWizardProps) {
           <FormControlLabel
             control={
               <Switch
-                checked={featureFlags[flag.key] === true}
+                checked={
+                  (featureFlags[flag.key] ??
+                    (flagSchemas?.[flag.key] as JSONSchema7 | undefined)
+                      ?.default) === true
+                }
                 onChange={(e) =>
                   setUserFlags((prev) => ({
                     ...prev,

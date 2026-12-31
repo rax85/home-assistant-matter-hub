@@ -356,7 +356,7 @@ describe("composed air purifier shape (#505)", { timeout: 30_000 }, () => {
 
 describe("temperature sensor humidity discovery (#505)", () => {
   it.each([
-    ["separate", {}],
+    ["separate", { autoComposedDevices: false }],
     ["composed", { autoComposedDevices: true }],
   ])("picks up a humidity sensor that arrives late, %s", async (_label, flags) => {
     const clean = await buildManager(makeHa(true), TEMP, flags);
@@ -385,7 +385,9 @@ describe("temperature sensor humidity discovery (#505)", () => {
 
   it("keeps both separate endpoints when the humidity state vanishes", async () => {
     const ha = makeHa(true);
-    const { manager, logs } = await buildManager(ha, TEMP, {});
+    const { manager, logs } = await buildManager(ha, TEMP, {
+      autoComposedDevices: false,
+    });
     const first = part(manager, TEMP);
     const humidity = part(manager, HUM);
 

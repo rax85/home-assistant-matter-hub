@@ -132,7 +132,11 @@ const temperatureOnly = (exclude: string[] = []): HomeAssistantFilter => {
 
 describe("BridgeRegistry temperature companions", () => {
   it("adds humidity and pressure outside the include rules without claiming them", () => {
-    const registry = sut(sensors(), {}, temperatureOnly());
+    const registry = sut(
+      sensors(),
+      { autoComposedDevices: false },
+      temperatureOnly(),
+    );
     expect(registry.entityIds).toEqual([
       "sensor.temperature",
       "sensor.humidity",
@@ -149,13 +153,21 @@ describe("BridgeRegistry temperature companions", () => {
   });
 
   it("does not promote from a disabled temperature sensor or when auto mapping is off", () => {
-    const registry = sut(sensors(), {}, temperatureOnly());
+    const registry = sut(
+      sensors(),
+      { autoComposedDevices: false },
+      temperatureOnly(),
+    );
     refreshWith(registry, { "sensor.temperature": { disabled: true } });
     expect(registry.entityIds).toEqual(["sensor.temperature"]);
 
     const manualOnly = sut(
       sensors(),
-      { autoHumidityMapping: false, autoPressureMapping: false },
+      {
+        autoComposedDevices: false,
+        autoHumidityMapping: false,
+        autoPressureMapping: false,
+      },
       temperatureOnly(),
     );
     expect(manualOnly.entityIds).toEqual(["sensor.temperature"]);
@@ -175,7 +187,7 @@ describe("BridgeRegistry temperature companions", () => {
         ),
         ...sensors(),
       },
-      {},
+      { autoComposedDevices: false },
       temperatureOnly(["sensor.excluded", "sensor.pressure"]),
       {
         "sensor.hidden": { hidden_by: "user" },
@@ -199,9 +211,14 @@ describe("BridgeRegistry temperature companions", () => {
         unit_of_measurement: "hPa",
       }),
     };
-    const registry = sut(states, {}, temperatureOnly(), {
-      "sensor.hum_template": { device_id: "another-device" },
-    });
+    const registry = sut(
+      states,
+      { autoComposedDevices: false },
+      temperatureOnly(),
+      {
+        "sensor.hum_template": { device_id: "another-device" },
+      },
+    );
     const mappings = {
       "sensor.temperature": {
         humidityEntity: "sensor.hum_template",
@@ -321,7 +338,11 @@ describe("BridgeRegistry temperature companions", () => {
         ...sensors(),
         "sensor.template": state("sensor.template", "unavailable", {}),
       };
-      const registry = sut(states, {}, temperatureOnly());
+      const registry = sut(
+        states,
+        { autoComposedDevices: false },
+        temperatureOnly(),
+      );
       const mappings = {
         "sensor.temperature": {
           humidityEntity: "sensor.humidity",
@@ -351,7 +372,11 @@ describe("BridgeRegistry temperature companions", () => {
       if (event.type === "entity_warning") warnings.push(event.message);
     });
     try {
-      const registry = sut(sensors(), {}, temperatureOnly());
+      const registry = sut(
+        sensors(),
+        { autoComposedDevices: false },
+        temperatureOnly(),
+      );
       const mappings = { "sensor.humidity": { disabled: true } };
       refreshWith(registry, mappings);
       refreshWith(registry, mappings);
@@ -434,5 +459,128 @@ describe("BridgeRegistry filter budget", () => {
     expect(Date.now() - started).toBeLessThan(5000);
     expect(registry.entityIds).toEqual(before);
     expect(registry.isComposedSubEntityUsed("sensor.humidity")).toBe(true);
+  });
+});
+
+describe("Z-Wave multi-sensor composition defaults and siblings", () => {
+  it("enables autoComposedDevices and autoBatteryMapping by default and respects explicit opt-out", () => {
+    const defaultRegistry = sut(sensors(), {}, temperatureOnly());
+    expect(defaultRegistry.isAutoComposedDevicesEnabled()).toBe(true);
+    expect(defaultRegistry.isAutoBatteryMappingEnabled()).toBe(true);
+    expect(
+      defaultRegistry.composedTemperatureCompanions("sensor.temperature"),
+    ).toEqual({
+      humidityEntityId: "sensor.humidity",
+      pressureEntityId: "sensor.pressure",
+    });
+
+    const optOut = sut(
+      sensors(),
+      { autoComposedDevices: false, autoBatteryMapping: false },
+      temperatureOnly(),
+    );
+    expect(optOut.isAutoComposedDevicesEnabled()).toBe(false);
+    expect(optOut.isAutoBatteryMappingEnabled()).toBe(false);
+    expect(
+      optOut.composedTemperatureCompanions("sensor.temperature"),
+    ).toBeUndefined();
+  });
+
+  it("prioritizes air_temperature over dew_point and prevents dew_point from stealing companions", () => {
+    const states: Record<string, HomeAssistantEntityState> = {
+      "sensor.zse44_dew_point": state("sensor.zse44_dew_point", "11.2", {
+        device_class: SensorDeviceClass.temperature,
+      }),
+      "sensor.zse44_air_temperature": state(
+        "sensor.zse44_air_temperature",
+        "21.5",
+        {
+          device_class: SensorDeviceClass.temperature,
+        },
+      ),
+      "sensor.zse44_humidity": state("sensor.zse44_humidity", "52", {
+        device_class: SensorDeviceClass.humidity,
+      }),
+      "sensor.zse44_illuminance": state("sensor.zse44_illuminance", "120", {
+        device_class: SensorDeviceClass.illuminance,
+      }),
+      "binary_sensor.zse44_motion": state("binary_sensor.zse44_motion", "off", {
+        device_class: "motion",
+      }),
+    };
+    const registry = sut(states);
+    expect(
+      registry.composedTemperatureCompanions("sensor.zse44_air_temperature"),
+    ).toEqual({
+      humidityEntityId: "sensor.zse44_humidity",
+      illuminanceEntityId: "sensor.zse44_illuminance",
+      occupancyEntityId: "binary_sensor.zse44_motion",
+    });
+    expect(
+      registry.composedTemperatureCompanions("sensor.zse44_dew_point"),
+    ).toBeUndefined();
+    expect(registry.isComposedSubEntityUsed("sensor.zse44_humidity")).toBe(
+      true,
+    );
+    expect(registry.isComposedSubEntityUsed("sensor.zse44_illuminance")).toBe(
+      true,
+    );
+    expect(registry.isComposedSubEntityUsed("binary_sensor.zse44_motion")).toBe(
+      true,
+    );
+  });
+
+  it("respects exclude rules, per-entity disable, and yields to user composedEntities", () => {
+    const states: Record<string, HomeAssistantEntityState> = {
+      "sensor.zse40_air_temperature": state(
+        "sensor.zse40_air_temperature",
+        "22.0",
+        { device_class: SensorDeviceClass.temperature },
+      ),
+      "sensor.zse40_illuminance": state("sensor.zse40_illuminance", "80", {
+        device_class: SensorDeviceClass.illuminance,
+      }),
+      "binary_sensor.zse40_motion": state("binary_sensor.zse40_motion", "on", {
+        device_class: "motion",
+      }),
+    };
+
+    const excluded = sut(
+      states,
+      {},
+      {
+        include: [],
+        exclude: [
+          { type: HomeAssistantMatcherType.Domain, value: "binary_sensor" },
+        ],
+        includeMode: "any",
+      },
+    );
+    expect(
+      excluded.composedTemperatureCompanions("sensor.zse40_air_temperature"),
+    ).toEqual({
+      illuminanceEntityId: "sensor.zse40_illuminance",
+    });
+    expect(excluded.isComposedSubEntityUsed("binary_sensor.zse40_motion")).toBe(
+      false,
+    );
+
+    const userComposed = sut(states);
+    refreshWith(userComposed, {
+      "binary_sensor.zse40_motion": {
+        composedEntities: [
+          { entityId: "sensor.zse40_air_temperature" },
+          { entityId: "sensor.zse40_illuminance" },
+        ],
+      },
+    });
+    expect(
+      userComposed.composedTemperatureCompanions(
+        "sensor.zse40_air_temperature",
+      ),
+    ).toBeUndefined();
+    expect(
+      userComposed.isComposedSubEntityUsed("binary_sensor.zse40_motion"),
+    ).toBe(false);
   });
 });

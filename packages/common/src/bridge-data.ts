@@ -26,7 +26,7 @@ interface AllBridgeFeatureFlags {
    * Auto Battery Mapping: Automatically assign battery sensors from the same Home Assistant device
    * to the main entity. When enabled, battery sensors will be merged into their parent devices
    * instead of appearing as separate devices in Matter controllers.
-   * Default: false (disabled)
+   * Default: true (enabled)
    */
   readonly autoBatteryMapping: boolean;
   /**
@@ -42,11 +42,12 @@ interface AllBridgeFeatureFlags {
    */
   readonly autoPressureMapping: boolean;
   /**
-   * Auto Composed Devices: a temperature sensor with humidity/pressure becomes
-   * a parent with a sub-endpoint per reading, battery on the parent. Forces
-   * battery, humidity and pressure auto-mapping on; unlocks Composed
-   * Sub-Entities and air purifier grouping. Switch power/energy merging does
-   * not depend on it. Default: false
+   * Auto Composed Devices: a temperature sensor with its same-device humidity,
+   * pressure, illuminance, and motion/occupancy sensors becomes a parent with a
+   * sub-endpoint per reading and battery on the parent. Enables battery,
+   * humidity and pressure auto-mapping; unlocks Composed Sub-Entities and air
+   * purifier grouping. Switch power/energy merging does not depend on it.
+   * Default: true (enabled)
    */
   readonly autoComposedDevices: boolean;
   /**

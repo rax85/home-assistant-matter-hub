@@ -125,7 +125,7 @@ async function startBridge(ha: ReturnType<typeof makeHa>) {
       includeMode: "any",
     },
     // autoHumidityMapping and autoPressureMapping on, autoComposedDevices off
-    featureFlags: {},
+    featureFlags: { autoComposedDevices: false },
     basicInformation: {
       vendorId: 0xfff1,
       vendorName: "t",

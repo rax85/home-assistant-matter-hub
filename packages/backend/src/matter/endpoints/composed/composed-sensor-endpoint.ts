@@ -9,6 +9,8 @@ import { Endpoint } from "@matter/main";
 import { FixedLabelServer } from "@matter/main/behaviors";
 import {
   HumiditySensorDevice,
+  LightSensorDevice,
+  OccupancySensorDevice,
   PressureSensorDevice,
   TemperatureSensorDevice,
 } from "@matter/main/devices";
@@ -28,6 +30,12 @@ import {
   HumidityMeasurementServer,
 } from "../../behaviors/humidity-measurement-server.js";
 import { IdentifyServer } from "../../behaviors/identify-server.js";
+import {
+  type IlluminanceMeasurementConfig,
+  IlluminanceMeasurementServer,
+} from "../../behaviors/illuminance-measurement-server.js";
+import { OccupancySensingServer } from "../../behaviors/occupancy-sensing-server.js";
+import { PirOccupancySensingServer } from "../../behaviors/pir-occupancy-sensing-server.js";
 import { PowerSourceServer } from "../../behaviors/power-source-server.js";
 import { HaPowerTopologyServer } from "../../behaviors/power-topology-server.js";
 import {
@@ -56,6 +64,12 @@ const pressureConfig: PressureMeasurementConfig = {
     const pressure = numericState(state);
     if (pressure == null) return undefined;
     return convertPressureToHpa(pressure, attributes.unit_of_measurement);
+  },
+};
+
+const illuminanceConfig: IlluminanceMeasurementConfig = {
+  getValue({ state }: HomeAssistantEntityState) {
+    return numericState(state);
   },
 };
 
@@ -95,6 +109,24 @@ const PressureSubType = PressureSensorDevice.with(
   PressureMeasurementServer(pressureConfig),
 );
 
+const IlluminanceSubType = LightSensorDevice.with(
+  IdentifyServer,
+  HomeAssistantEntityBehavior,
+  IlluminanceMeasurementServer(illuminanceConfig),
+);
+
+const MotionSubType = OccupancySensorDevice.with(
+  IdentifyServer,
+  HomeAssistantEntityBehavior,
+  PirOccupancySensingServer,
+);
+
+const OccupancySubType = OccupancySensorDevice.with(
+  IdentifyServer,
+  HomeAssistantEntityBehavior,
+  OccupancySensingServer,
+);
+
 // sub-entities may sit outside the bridge filter (#426, like #408); all three
 // accessors must be unfiltered together, the strict deviceOf throws otherwise.
 function buildEntityPayload(
@@ -120,6 +152,8 @@ export interface ComposedSensorConfig {
   primaryEntityId: string;
   humidityEntityId?: string;
   pressureEntityId?: string;
+  illuminanceEntityId?: string;
+  occupancyEntityId?: string;
   batteryEntityId?: string;
   powerEntityId?: string;
   energyEntityId?: string;
@@ -243,6 +277,47 @@ export class ComposedSensorEndpoint extends ComposedEndpoint {
       }
     }
 
+    // Illuminance sub-endpoint (if auto-composed from same device)
+    let illumSub: Endpoint | undefined;
+    if (config.illuminanceEntityId) {
+      const illumPayload = buildEntityPayload(
+        registry,
+        config.illuminanceEntityId,
+      );
+      if (illumPayload) {
+        illumSub = new Endpoint(
+          IlluminanceSubType.set({
+            homeAssistantEntity: { entity: illumPayload },
+          }),
+          { id: `${endpointId}_illuminance` },
+        );
+        parts.push(illumSub);
+      }
+    }
+
+    // Motion / occupancy sub-endpoint (if auto-composed from same device)
+    let occSub: Endpoint | undefined;
+    if (config.occupancyEntityId) {
+      const occPayload = buildEntityPayload(registry, config.occupancyEntityId);
+      if (occPayload) {
+        const occClass = String(
+          (occPayload.state.attributes as { device_class?: string })
+            ?.device_class ?? "",
+        );
+        const occType =
+          occClass === "motion" || occClass === "moving"
+            ? MotionSubType
+            : OccupancySubType;
+        occSub = new Endpoint(
+          occType.set({
+            homeAssistantEntity: { entity: occPayload },
+          }),
+          { id: `${endpointId}_occupancy` },
+        );
+        parts.push(occSub);
+      }
+    }
+
     // Create parent endpoint with sub-endpoints as parts
     const parentTypeWithState = parentType.set({
       homeAssistantEntity: {
@@ -259,6 +334,8 @@ export class ComposedSensorEndpoint extends ComposedEndpoint {
     if (config.batteryEntityId) mappedIds.push(config.batteryEntityId);
     if (config.humidityEntityId) mappedIds.push(config.humidityEntityId);
     if (config.pressureEntityId) mappedIds.push(config.pressureEntityId);
+    if (config.illuminanceEntityId) mappedIds.push(config.illuminanceEntityId);
+    if (config.occupancyEntityId) mappedIds.push(config.occupancyEntityId);
     if (config.powerEntityId) mappedIds.push(config.powerEntityId);
     if (config.energyEntityId) mappedIds.push(config.energyEntityId);
 
@@ -278,10 +355,16 @@ export class ComposedSensorEndpoint extends ComposedEndpoint {
     if (config.pressureEntityId && pressSub) {
       endpoint.subEndpoints.set(config.pressureEntityId, pressSub);
     }
+    if (config.illuminanceEntityId && illumSub) {
+      endpoint.subEndpoints.set(config.illuminanceEntityId, illumSub);
+    }
+    if (config.occupancyEntityId && occSub) {
+      endpoint.subEndpoints.set(config.occupancyEntityId, occSub);
+    }
 
     logger.info(
       `Created composed sensor ${primaryEntityId} with ${parts.length} sub-endpoint(s): ` +
-        `T${humSub ? "+H" : ""}${pressSub ? "+P" : ""}${config.batteryEntityId ? "+Bat" : ""}${config.powerEntityId ? "+Pwr" : ""}${config.energyEntityId ? "+Nrg" : ""}`,
+        `T${humSub ? "+H" : ""}${pressSub ? "+P" : ""}${illumSub ? "+Lux" : ""}${occSub ? "+Occ" : ""}${config.batteryEntityId ? "+Bat" : ""}${config.powerEntityId ? "+Pwr" : ""}${config.energyEntityId ? "+Nrg" : ""}`,
     );
 
     return endpoint;

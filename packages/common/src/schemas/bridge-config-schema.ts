@@ -217,7 +217,7 @@ const featureFlagSchema: JSONSchema7 = {
         "Automatically assign battery sensors from the same Home Assistant device to the main entity. " +
         "When enabled, battery sensors will be merged into their parent devices instead of appearing as separate devices.",
       type: "boolean",
-      default: false,
+      default: true,
     },
 
     autoHumidityMapping: {
@@ -239,12 +239,11 @@ const featureFlagSchema: JSONSchema7 = {
     autoComposedDevices: {
       title: "Auto Composed Devices",
       description:
-        "A temperature sensor with its humidity and pressure sensors becomes one device with a sub-device per reading, " +
-        "battery on the parent. With this flag off, the readings use separate endpoints. Also forces battery, " +
-        "humidity and pressure auto-mapping on and unlocks Composed Sub-Entities and air purifier grouping. " +
+        "A temperature sensor with its same-device humidity, pressure, illuminance, and motion/occupancy sensors becomes one device with a sub-device per reading and battery on the parent. " +
+        "With this flag off, the readings use separate endpoints. Also enables battery, humidity and pressure auto-mapping and unlocks Composed Sub-Entities and air purifier grouping. " +
         "Controllers see new devices; existing ones change shape after a bridge restart.",
       type: "boolean",
-      default: false,
+      default: true,
     },
 
     autoForceSync: {

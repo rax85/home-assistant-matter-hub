@@ -354,4 +354,113 @@ describe("composed sensor endpoint with out-of-filter humidity and pressure subs
       "70",
     );
   });
+
+  it("composes a 5-in-1 Z-Wave multi-sensor by default without dew_point hijacking companions", async () => {
+    const DEW_POINT = "sensor.zse40_dew_point";
+    const AIR_TEMP = "sensor.zse40_air_temperature";
+    const Z_HUM = "sensor.zse40_humidity";
+    const Z_LUX = "sensor.zse40_illuminance";
+    const Z_MOTION = "binary_sensor.zse40_motion";
+    const Z_BATT = "sensor.zse40_battery";
+    const zHa = {
+      entities: {
+        [DEW_POINT]: { entity_id: DEW_POINT, device_id: "zwave1" },
+        [AIR_TEMP]: { entity_id: AIR_TEMP, device_id: "zwave1" },
+        [Z_HUM]: { entity_id: Z_HUM, device_id: "zwave1" },
+        [Z_LUX]: { entity_id: Z_LUX, device_id: "zwave1" },
+        [Z_MOTION]: { entity_id: Z_MOTION, device_id: "zwave1" },
+        [Z_BATT]: { entity_id: Z_BATT, device_id: "zwave1" },
+      },
+      states: {
+        [DEW_POINT]: state(DEW_POINT, "12.0", "temperature", "°C"),
+        [AIR_TEMP]: state(AIR_TEMP, "22.5", "temperature", "°C"),
+        [Z_HUM]: state(Z_HUM, "48", "humidity", "%"),
+        [Z_LUX]: state(Z_LUX, "100", "illuminance", "lx"),
+        [Z_MOTION]: state(Z_MOTION, "on", "motion"),
+        [Z_BATT]: state(Z_BATT, "80", "battery", "%"),
+      },
+      devices: { zwave1: { id: "zwave1", name: "Zooz 4-in-1" } },
+      labels: [],
+      areas: new Map(),
+      // biome-ignore lint/suspicious/noExplicitAny: minimal registry stub
+    } as any;
+    env.set(EntityStateProvider, {
+      getState: () => undefined,
+      getNumericState: () => undefined,
+      getBatteryPercent: (id: string) => (id === Z_BATT ? 80 : null),
+      // biome-ignore lint/suspicious/noExplicitAny: test stub
+    } as any);
+    const defaultProvider = new BridgeDataProvider({
+      id: "b-zwave",
+      name: "b-zwave",
+      port: 0,
+      filter: { include: [], exclude: [], includeMode: "any" },
+      featureFlags: {},
+      basicInformation: {
+        vendorId: 0xfff1,
+        vendorName: "t",
+        productName: "t",
+        productLabel: "t",
+        hardwareVersion: 1,
+        softwareVersion: 1,
+        // biome-ignore lint/suspicious/noExplicitAny: test fixture
+      } as any,
+      // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    } as any);
+    const zRegistry = new BridgeRegistry(zHa, defaultProvider);
+
+    // air_temperature claims humidity, illuminance, and motion; dew_point does not
+    expect(zRegistry.composedTemperatureCompanions(DEW_POINT)).toBeUndefined();
+    expect(zRegistry.composedTemperatureCompanions(AIR_TEMP)).toEqual({
+      humidityEntityId: Z_HUM,
+      illuminanceEntityId: Z_LUX,
+      occupancyEntityId: Z_MOTION,
+    });
+
+    const endpoint = (await LegacyEndpoint.create(
+      zRegistry,
+      AIR_TEMP,
+    )) as unknown as ComposedSensorEndpoint;
+    expect(endpoint).toBeDefined();
+    expect([...endpoint.parts]).toHaveLength(4);
+
+    await mount(endpoint);
+    await delay(50);
+
+    // biome-ignore lint/suspicious/noExplicitAny: read cluster state off mounted endpoints
+    expect((endpoint.state as any).powerSource.batPercentRemaining).toBe(160);
+    const luxSub = [...endpoint.parts].find(
+      (p) => p.stateOf(HomeAssistantEntityBehavior).entity.entity_id === Z_LUX,
+    )!;
+    const occSub = [...endpoint.parts].find(
+      (p) =>
+        p.stateOf(HomeAssistantEntityBehavior).entity.entity_id === Z_MOTION,
+    )!;
+    // 100 lx -> round(10000 * log10(100) + 1) = 20001
+    // biome-ignore lint/suspicious/noExplicitAny: read cluster state
+    expect((luxSub.state as any).illuminanceMeasurement.measuredValue).toBe(
+      20001,
+    );
+    // biome-ignore lint/suspicious/noExplicitAny: read cluster state
+    expect((occSub.state as any).occupancySensing.occupancy.occupied).toBe(
+      true,
+    );
+
+    // Live updates propagate to illuminance and occupancy sub-endpoints
+    await endpoint.updateStates({
+      ...zHa.states,
+      [Z_LUX]: state(Z_LUX, "10", "illuminance", "lx"),
+      [Z_MOTION]: state(Z_MOTION, "off", "motion"),
+    });
+    await delay(200);
+    // 10 lx -> round(10000 * log10(10) + 1) = 10001
+    // biome-ignore lint/suspicious/noExplicitAny: read cluster state
+    expect((luxSub.state as any).illuminanceMeasurement.measuredValue).toBe(
+      10001,
+    );
+    // biome-ignore lint/suspicious/noExplicitAny: read cluster state
+    expect((occSub.state as any).occupancySensing.occupancy.occupied).toBe(
+      false,
+    );
+  });
 });

@@ -55,6 +55,7 @@ export const bridgeTemplates: BridgeTemplate[] = [
       exclude: [],
     },
     featureFlags: {
+      autoComposedDevices: true,
       autoBatteryMapping: true,
       autoHumidityMapping: true,
       autoPressureMapping: true,
@@ -169,6 +170,7 @@ export const bridgeTemplates: BridgeTemplate[] = [
     },
     featureFlags: {
       autoForceSync: true,
+      autoComposedDevices: true,
       autoBatteryMapping: true,
       autoHumidityMapping: true,
       autoPressureMapping: true,
