@@ -30,7 +30,7 @@
     [
       "@semantic-release/exec",
       {
-        "prepareCmd": "gh release download \"v${lastRelease.version}\" -p \"CHANGELOG_FULL.md\""
+        "prepareCmd": "gh release download \"v${lastRelease.version}\" -p \"CHANGELOG_FULL.md\" || cp hamh/CHANGELOG.md CHANGELOG_FULL.md || touch CHANGELOG_FULL.md"
       }
     ],
     ["@semantic-release/changelog", { "changelogFile": "CHANGELOG.md" }],

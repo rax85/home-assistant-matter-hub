@@ -213,8 +213,8 @@ describe.skipIf(process.platform === "win32")(
 
     const closedWarning =
       "WARN: local_api_password is set but allow_local_access is off, the local API stays closed";
-    const openWarning =
-      "WARN: Local API: http://127.0.0.1:8482 without a password, every process on this host has full control";
+    const missingPasswordError =
+      "allow_local_access is enabled, so local_api_password must be set. Refusing to expose an unauthenticated local API.";
 
     it("keeps the API to the Supervisor while local access is off", () => {
       for (const options of [{}, { allow_local_access: "false" }]) {
@@ -241,16 +241,18 @@ describe.skipIf(process.platform === "win32")(
       expect(r.stderr).not.toContain("local-secret");
     });
 
-    it("opens the API to loopback without a password", () => {
-      for (const password of [undefined, "", "   "]) {
-        const r = run({
-          allow_local_access: "true",
-          ...(password === undefined ? {} : { local_api_password: password }),
-        });
-        expect(r.args).toContain("--web-port=8482");
-        expect(r.whitelist).toEqual(["172.30.32.2", "127.0.0.1", "::1"]);
-        expect(r.auth).toBe(":");
-        expect(r.stderr).toContain(openWarning);
+    it("refuses to start when local access is on without a password", () => {
+      for (const password of [undefined, "", "   ", "null"]) {
+        const r = run(
+          {
+            allow_local_access: "true",
+            ...(password === undefined ? {} : { local_api_password: password }),
+          },
+          undefined,
+          1,
+        );
+        expect(r.stderr).toContain(missingPasswordError);
+        expect(r.args).not.toContain("start");
       }
     });
 
@@ -262,12 +264,62 @@ describe.skipIf(process.platform === "win32")(
       expect(r.args).toContain("--web-port=8482");
       expect(r.whitelist).toEqual(["172.30.32.2", "127.0.0.1", "::1"]);
       expect(r.auth).toBe("hamh:local-secret");
-      expect(r.stderr).not.toContain(openWarning);
+      expect(r.stderr).not.toContain(missingPasswordError);
       expect(r.args.join("\n")).not.toContain("local-secret");
       expect(r.stderr).toContain(
         "LOG: Local API: http://127.0.0.1:8482 with user name hamh",
       );
       expect(r.stderr).not.toContain("local-secret");
+    });
+
+    it("drops root privileges to hamh:hamh when running as uid 0", () => {
+      const rootStubDir = mkdtempSync(join(tmpdir(), "hamh-root-stub-"));
+      try {
+        const storageDir = join(rootStubDir, "data");
+        const logFile = join(rootStubDir, "calls.log");
+        const writeStub = (name: string, body: string) => {
+          const p = join(rootStubDir, name);
+          writeFileSync(p, `#!/bin/sh\n${body}\n`);
+          chmodSync(p, 0o755);
+        };
+        writeStub("id", "echo 0");
+        writeStub("mkdir", `echo "mkdir $*" >> "${logFile}"`);
+        writeStub("chown", `echo "chown $*" >> "${logFile}"`);
+        writeStub("chmod", `echo "chmod $*" >> "${logFile}"`);
+        writeStub(
+          "su-exec",
+          `echo "su-exec $1 HOME=$HOME" >> "${logFile}"\nshift\nexec "$@"`,
+        );
+
+        const result = spawnSync(
+          "bash",
+          [
+            "-c",
+            'set -o errexit -o errtrace -o nounset -o pipefail; source "$1"; source "$2"',
+            "bash",
+            join(dir, "bashio.sh"),
+            entrypoint,
+          ],
+          {
+            env: {
+              PATH: `${rootStubDir}:${dir}:${process.env.PATH}`,
+              SUPERVISOR_TOKEN: "supervisor-secret",
+              HAMH_STORAGE_LOCATION: storageDir,
+            },
+            encoding: "utf8",
+            timeout: 15_000,
+          },
+        );
+        expect(result.status, result.stderr).toBe(0);
+        const calls = readFileSync(logFile, "utf8");
+        expect(calls).toContain(`mkdir -p ${storageDir}`);
+        expect(calls).toContain(`chown -R hamh:hamh ${storageDir}`);
+        expect(calls).toContain(`chmod 700 ${storageDir}`);
+        expect(calls).toContain(`su-exec hamh:hamh HOME=${storageDir}`);
+        expect(result.stdout).toContain(`--storage-location=${storageDir}`);
+      } finally {
+        rmSync(rootStubDir, { recursive: true, force: true });
+      }
     });
 
     const portError =

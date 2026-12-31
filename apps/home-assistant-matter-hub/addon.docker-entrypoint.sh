@@ -110,21 +110,21 @@ if ! web_port=$(bashio::app.ingress_port) || [ -z "$web_port" ]; then
   exit 1
 fi
 
-# Lets a client on this host reach the API, behind basic auth when a password is set.
+# Lets a client on this host reach the API, behind mandatory basic auth.
 local_args=()
 local_api_password=$(bashio::config 'local_api_password' '')
 if [ -z "${local_api_password//[[:space:]]/}" ] || [ "$local_api_password" = "null" ]; then
   local_api_password=''
 fi
 if bashio::config.true 'allow_local_access'; then
-  local_args=(--http-ip-whitelist="127.0.0.1" --http-ip-whitelist="::1")
-  if [ -n "$local_api_password" ]; then
-    export HAMH_HTTP_AUTH_USERNAME="hamh"
-    export HAMH_HTTP_AUTH_PASSWORD="$local_api_password"
-    bashio::log.info "Local API: http://127.0.0.1:${web_port} with user name hamh"
-  else
-    bashio::log.warning "Local API: http://127.0.0.1:${web_port} without a password, every process on this host has full control"
+  if [ -z "$local_api_password" ]; then
+    echo "allow_local_access is enabled, so local_api_password must be set. Refusing to expose an unauthenticated local API." >&2
+    exit 1
   fi
+  local_args=(--http-ip-whitelist="127.0.0.1" --http-ip-whitelist="::1")
+  export HAMH_HTTP_AUTH_USERNAME="hamh"
+  export HAMH_HTTP_AUTH_PASSWORD="$local_api_password"
+  bashio::log.info "Local API: http://127.0.0.1:${web_port} with user name hamh"
 elif [ -n "$local_api_password" ]; then
   bashio::log.warning "local_api_password is set but allow_local_access is off, the local API stays closed"
 fi
@@ -136,14 +136,24 @@ if [ "$mdns_interface" = "null" ]; then
   mdns_interface=''
 fi
 
-exec home-assistant-matter-hub start \
+storage_location="${HAMH_STORAGE_LOCATION:-/config/data}"
+run_as=()
+if [ "$(id -u)" -eq 0 ]; then
+  mkdir -p "$storage_location"
+  chown -R hamh:hamh "$storage_location"
+  chmod 700 "$storage_location"
+  export HOME="$storage_location"
+  run_as=(su-exec hamh:hamh)
+fi
+
+exec ${run_as[@]+"${run_as[@]}"} home-assistant-matter-hub start \
   --log-level=$(bashio::config 'app_log_level') \
   --protocol-log-level=$(bashio::config 'protocol_log_level' 'info') \
   --disable-log-colors=$(bashio::config 'disable_log_colors') \
   --mdns-disable-ipv4=$(bashio::config 'mdns_disable_ipv4' 'false') \
   --mdns-network-interface="$mdns_interface" \
   --mdns-strip-global-ipv6=$(bashio::config 'mdns_strip_global_ipv6' 'false') \
-  --storage-location=/config/data \
+  --storage-location="$storage_location" \
   --web-port="$web_port" \
   --home-assistant-url="$ha_url" \
   --http-ip-whitelist="172.30.32.2" \

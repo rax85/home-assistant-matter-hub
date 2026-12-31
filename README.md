@@ -1,3 +1,21 @@
+> [!IMPORTANT]
+> **Hardened Fork (`rax85/home-assistant-matter-hub`)**
+>
+> This is a hardened monorepo fork of [riddix/home-assistant-matter-hub](https://github.com/riddix/home-assistant-matter-hub) combining the source code, Home Assistant Add-on Store metadata (`repository.yaml` + `hamh/`), and an automated GHCR image pipeline (`ghcr.io/rax85/home-assistant-matter-hub-addon`).
+>
+> **Home Assistant Installation:**
+> 1. In Home Assistant, open **Settings → Add-ons → Add-on Store**.
+> 2. Open the top-right **⋮** menu → **Repositories**.
+> 3. Add `https://github.com/rax85/home-assistant-matter-hub` and install **Home-Assistant-Matter-Hub**.
+>
+> **Hardening Applied:**
+> - **External plugins disabled:** `/api/plugins/install`, `/uninstall`, `/upload`, and `/install-local` return `403`, external plugin loading is skipped on bridge startup, and `npm`/`npx`/`corepack` are removed from the runtime container images (built-in plugins remain supported).
+> - **Non-root execution + custom AppArmor profile:** Container drops root via `su-exec` to unprivileged user `hamh` (`10001:10001`) before starting Node.js, paired with `hamh/apparmor.txt`.
+> - **Mandatory local API authentication:** Enabling `allow_local_access` requires a non-empty `local_api_password` (the add-on refuses to start without one).
+> - **Pinned supply chain:** Docker base images and GitHub Actions are pinned to immutable SHA256/commit digests; releases publish to GHCR using only GitHub's ephemeral `GITHUB_TOKEN`.
+
+---
+
 <div align="center">
 
 # Home-Assistant-Matter-Hub

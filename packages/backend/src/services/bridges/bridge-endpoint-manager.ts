@@ -339,7 +339,7 @@ export class BridgeEndpointManager extends Service {
     private readonly log: Logger,
     private readonly pluginManager?: PluginManager,
     private readonly pluginRegistry?: PluginRegistry,
-    private readonly pluginInstaller?: PluginInstaller,
+    _pluginInstaller?: PluginInstaller,
   ) {
     super("BridgeEndpointManager");
     this.root = new AggregatorEndpoint("aggregator");
@@ -651,23 +651,12 @@ export class BridgeEndpointManager extends Service {
   }
 
   private async loadRegisteredPlugins(): Promise<void> {
-    if (!this.pluginManager || !this.pluginRegistry || !this.pluginInstaller)
-      return;
+    if (!this.pluginRegistry) return;
     const registered = this.pluginRegistry.getAll();
-    for (const entry of registered) {
-      if (!entry.autoLoad) continue;
-      const packagePath = this.pluginInstaller.getPluginPath(entry.packageName);
-      try {
-        await this.pluginManager.loadExternal(packagePath, entry.config);
-        this.log.info(
-          `Loaded external plugin: ${entry.packageName} from ${packagePath}`,
-        );
-      } catch (e) {
-        this.log.warn(
-          `Failed to load external plugin "${entry.packageName}":`,
-          e,
-        );
-      }
+    if (registered.length > 0) {
+      this.log.warn(
+        "External plugin loading is disabled in this hardened build; skipping registered external plugins",
+      );
     }
   }
 

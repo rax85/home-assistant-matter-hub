@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { LoggerService } from "../core/app/logger.js";
+import { EXTERNAL_PLUGINS_DISABLED_ERROR } from "./plugin-api.js";
 import { isLoopback, WebApi } from "./web-api.js";
 
 // Tests cannot connect from 172.30.32.2, so force the ingress predicate.
@@ -373,9 +374,6 @@ describe("WebApi auth", () => {
     ["POST", "device-images/resolve"],
     ["POST", "mapping-profiles/import/preview/b1"],
     ["POST", "mapping-profiles/import/apply/b1"],
-    ["POST", "plugins/install"],
-    ["POST", "plugins/uninstall"],
-    ["POST", "plugins/install-local"],
   ])("answers %s %s without a JSON body with 400", async (method, path) => {
     const host = await serve();
     const res = await fetch(`http://${host}/api/${path}`, {
@@ -385,6 +383,23 @@ describe("WebApi auth", () => {
     });
     expect(res.status).toBe(400);
     expect(await res.json()).toHaveProperty("error");
+  });
+
+  it.each([
+    ["POST", "plugins/install"],
+    ["POST", "plugins/uninstall"],
+    ["POST", "plugins/install-local"],
+  ])("rejects %s %s with 403 in hardened build", async (method, path) => {
+    const host = await serve();
+    const res = await fetch(`http://${host}/api/${path}`, {
+      method,
+      headers: { authorization: basic("admin", "secret") },
+      body: "{}",
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: EXTERNAL_PLUGINS_DISABLED_ERROR,
+    });
   });
 
   it("lets only loopback probes skip the whitelist", () => {

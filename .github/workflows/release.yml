@@ -4,17 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Manual version to release (e.g., 4.1.0-testing.1)'
+        description: 'Manual version to release (e.g., 2.2.1)'
         required: false
         type: string
   push:
     branches:
       - main
-      - testing
     paths-ignore:
       - '*.md'
       - 'docs-site/**'
-      - '.github/workflows/docs.yml'
+      - 'hamh/**'
+      - 'repository.yaml'
 
 permissions:
   contents: read
@@ -25,21 +25,41 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'RiDDiX/home-assistant-matter-hub'
+    if: github.repository == 'rax85/home-assistant-matter-hub'
     permissions:
       contents: write
       packages: write
       id-token: write
       issues: write
-    name: Perform NPM Release
+    name: Verify and Release
     runs-on: ubuntu-latest
     outputs:
       release-version: ${{ steps.release.outputs.release-version }}
       release-channel: ${{ steps.release.outputs.release-channel }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+
+      - name: Validate Home Assistant Add-on Metadata
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, yaml
+
+          repo = yaml.safe_load(pathlib.Path("repository.yaml").read_text())
+          assert isinstance(repo, dict) and repo.get("name"), "Invalid repository.yaml"
+
+          cfg = yaml.safe_load(pathlib.Path("hamh/config.yaml").read_text())
+          assert isinstance(cfg, dict), "Invalid hamh/config.yaml"
+          for key in ("name", "version", "slug", "image", "arch"):
+              assert cfg.get(key), f"Missing {key} in hamh/config.yaml"
+          assert cfg["slug"] == "hamh", f"Unexpected slug: {cfg['slug']}"
+          assert cfg["image"] == "ghcr.io/rax85/home-assistant-matter-hub-addon", f"Unexpected image: {cfg['image']}"
+
+          apparmor = pathlib.Path("hamh/apparmor.txt").read_text()
+          profiles = [m.group(1) for line in apparmor.splitlines() if (m := re.match(r"^profile ([^ ]+).*$", line))]
+          assert profiles == ["hamh"], f"Expected single profile 'hamh', got {profiles}"
+          PY
 
       - name: Setup Environment
         uses: ./.github/actions/setup-node
@@ -56,51 +76,67 @@ jobs:
         if: github.event.inputs.version != ''
         env:
           MANUAL_VERSION: ${{ github.event.inputs.version }}
-        run: pnpm run release:version "$MANUAL_VERSION"
+        run: |
+          if ! [[ "$MANUAL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid manual version: $MANUAL_VERSION" >&2
+            exit 1
+          fi
+          pnpm run release:version "$MANUAL_VERSION"
 
       - name: Build
         run: pnpm run build
         env:
           APP_VERSION: ${{ github.event.inputs.version || '' }}
 
-      # The images ship Node 22 (arm/v7), so boot the package on that
+      # The images ship Node 22, so boot the package on that
       - name: Use Node 22 for the smoke test
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
       - name: Smoke Test Package
         run: bash .github/scripts/package-smoke.sh apps/home-assistant-matter-hub/package.tgz
       - name: Back to the build Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: package.json
 
-      - name: Release
+      - name: Release (semantic-release)
+        if: github.event.inputs.version == ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm run release
+
+      - name: Release (manual version)
+        if: github.event.inputs.version != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MANUAL_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse -q --verify "refs/tags/v${MANUAL_VERSION}" >/dev/null; then
+            git tag -a "v${MANUAL_VERSION}" -m "Release v${MANUAL_VERSION}"
+            git push origin "v${MANUAL_VERSION}"
+          fi
+          if ! gh release view "v${MANUAL_VERSION}" >/dev/null 2>&1; then
+            gh release create "v${MANUAL_VERSION}" \
+              --title "v${MANUAL_VERSION}" \
+              --generate-notes
+          fi
 
       - name: Analyze Release
         id: release
         env:
           MANUAL_VERSION: ${{ github.event.inputs.version }}
         run: |
-          # Check for manual version input first
           if [ -n "$MANUAL_VERSION" ]; then
             RELEASE_VERSION="$MANUAL_VERSION"
-            # Determine channel from version string
-            if [[ "$MANUAL_VERSION" == *"-testing"* ]]; then
-              RELEASE_CHANNEL=testing
-            elif [[ "$MANUAL_VERSION" == *"-alpha"* ]]; then
-              RELEASE_CHANNEL=alpha
-            else
-              RELEASE_CHANNEL=latest
-            fi
+            RELEASE_CHANNEL="latest"
           else
             RELEASE_VERSION=$([ -f RELEASE_VERSION ] && cat RELEASE_VERSION || echo '')
             RELEASE_CHANNEL=$([ -f RELEASE_CHANNEL ] && cat RELEASE_CHANNEL || echo '')
             if [ -z "$RELEASE_CHANNEL" ]; then
-              RELEASE_CHANNEL=latest
+              RELEASE_CHANNEL="latest"
             fi
           fi
           echo "release-version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
@@ -108,7 +144,7 @@ jobs:
           cat "$GITHUB_OUTPUT"
 
       - name: Package Artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: package.tgz
           path: apps/home-assistant-matter-hub/package.tgz
@@ -119,7 +155,7 @@ jobs:
     outputs:
       dockerfiles: ${{ steps.dockerfiles.outputs.dockerfiles }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Find Dockerfiles
         id: dockerfiles
         uses: ./.github/actions/find-dockerfiles
@@ -135,20 +171,20 @@ jobs:
       matrix:
         dockerfile: ${{ fromJSON(needs.prepare-docker.outputs.dockerfiles) }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Setup Docker
         uses: ./.github/actions/setup-docker
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Package Artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: package.tgz
           path: apps/home-assistant-matter-hub/
@@ -162,61 +198,46 @@ jobs:
           dockerfile: ${{ matrix.dockerfile }}
           package-version: ${{ needs.release.outputs.release-version }}
 
-  npm-publish:
-    name: "Publish to npm"
-    runs-on: ubuntu-latest
-    needs: [release]
-    if: needs.release.outputs.release-version != ''
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Setup Environment
-        uses: ./.github/actions/setup-node
-
-      - name: Download Package
-        uses: actions/download-artifact@v7
-        with:
-          name: package.tgz
-          path: apps/home-assistant-matter-hub/
-          merge-multiple: true
-
-      - name: Repack as @riddix/hamh
-        run: |
-          cd apps/home-assistant-matter-hub
-          mkdir -p repack && tar xzf package.tgz -C repack
-          node -e "
-            const fs = require('fs');
-            const pkg = JSON.parse(fs.readFileSync('repack/package/package.json','utf8'));
-            pkg.name = '@riddix/hamh';
-            pkg.repository = 'github:RiDDiX/home-assistant-matter-hub';
-            fs.writeFileSync('repack/package/package.json', JSON.stringify(pkg, null, 2) + '\n');
-          "
-          cd repack && tar czf ../package-npm.tgz package && cd ..
-          rm -rf repack
-
-      - name: Publish to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: pnpm publish apps/home-assistant-matter-hub/package-npm.tgz --provenance --no-git-checks --access public --tag ${{ needs.release.outputs.release-channel }}
-
-  dispatch-addon:
-    name: "Dispatch Addon Repository"
+  update-addon:
+    name: "Update Home Assistant Add-on Metadata"
     runs-on: ubuntu-latest
     needs: [release, docker]
     if: needs.release.outputs.release-version != ''
+    permissions:
+      contents: write
     steps:
-      - name: Dispatch Addon Repository
-        uses: peter-evans/repository-dispatch@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          token: ${{ secrets.ADDON_REPOSITORY_PAT }}
-          repository: "riddix/home-assistant-addons"
-          event-type: release
-          client-payload: |
-            {
-              "project": "hamh",
-              "channel": "${{needs.release.outputs.release-channel}}",
-              "version": "${{needs.release.outputs.release-version}}" ,
-              "changelogUrl": "https://github.com/${{github.repository}}/releases/download/v${{needs.release.outputs.release-version}}/CHANGELOG_FULL.md"
+          ref: main
+          fetch-depth: 0
+
+      - name: Update hamh/config.yaml and CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ needs.release.outputs.release-version }}
+        run: |
+          gh release download "v${RELEASE_VERSION}" -p "CHANGELOG_FULL.md" -O hamh/CHANGELOG.md --clobber || true
+          node -e '
+            const fs = require("node:fs");
+            const version = process.env.RELEASE_VERSION;
+            const path = "hamh/config.yaml";
+            const current = fs.readFileSync(path, "utf8");
+            const updated = current.replace(/^version:\s*".*"$/m, `version: "${version}"`);
+            if (updated === current && !current.includes(`version: "${version}"`)) {
+              throw new Error("Could not find version field in hamh/config.yaml");
             }
+            fs.writeFileSync(path, updated);
+          '
+
+      - name: Commit and Push Add-on Version Bump
+        env:
+          RELEASE_VERSION: ${{ needs.release.outputs.release-version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add hamh/config.yaml hamh/CHANGELOG.md
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(addon): release hamh ${RELEASE_VERSION} [skip ci]"
+            git pull --rebase origin main
+            git push origin main
+          fi

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { LoggerService } from "../core/app/logger.js";
+import { EXTERNAL_PLUGINS_DISABLED_ERROR } from "./plugin-api.js";
 import { WebApi } from "./web-api.js";
 
 // Tests cannot connect from 172.30.32.2, so force the ingress predicate.
@@ -307,7 +308,7 @@ describe("WebApi ingress with a stored login (#585)", () => {
       path: string,
       headers: Record<string, string>,
     ) => fetch(`${base}${path}`, { method, headers }).then((res) => res.status);
-    return { storage, status };
+    return { base, storage, status };
   }
 
   it("removes the login, so other clients are refused instead of challenged", async () => {
@@ -321,13 +322,21 @@ describe("WebApi ingress with a stored login (#585)", () => {
   });
 
   it("reaches the backup and plugin routes", async () => {
-    const { status } = await serve();
+    const { base, status } = await serve();
     ingress.forced = true;
     expect(await status("GET", "/api/backup/settings", ingressPath)).toBe(200);
     expect(await status("GET", "/api/plugins", ingressPath)).toBe(200);
-    // The risky ones answer for the missing input, not for a missing login.
+    // The risky ones bypass the login gate; restore rejects missing input,
+    // and external plugin install reaches the hardened disabled handler.
     expect(await status("POST", "/api/backup/restore", ingressPath)).toBe(400);
-    expect(await status("POST", "/api/plugins/install", ingressPath)).toBe(400);
+    const pluginRes = await fetch(`${base}/api/plugins/install`, {
+      method: "POST",
+      headers: ingressPath,
+    });
+    expect(pluginRes.status).toBe(403);
+    expect(await pluginRes.json()).toEqual({
+      error: EXTERNAL_PLUGINS_DISABLED_ERROR,
+    });
   });
 
   it("keeps the login when a LAN client fakes the ingress header", async () => {
@@ -399,19 +408,29 @@ describe("WebApi login gate for risky routes", () => {
 
   it("lets the add-on's explicitly whitelisted loopback reach the handler", async () => {
     const base = await serve(undefined, ["127.0.0.1", "::1"]);
-    expect((await install(base)).status).toBe(400);
+    const res = await install(base);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: EXTERNAL_PLUGINS_DISABLED_ERROR,
+    });
   });
 
   it("lets ingress through without a login", async () => {
     const base = await serve();
     ingress.forced = true;
     const res = await install(base, { "x-ingress-path": "/hamh" });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: EXTERNAL_PLUGINS_DISABLED_ERROR,
+    });
   });
 
   it("stays out of the way once a login is set", async () => {
     const base = await serve({ username: "user", password: "pass" });
     const res = await install(base, { authorization: basic("user:pass") });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: EXTERNAL_PLUGINS_DISABLED_ERROR,
+    });
   });
 });

@@ -1,43 +1,12 @@
 ARG NODE_VERSION="22"
 
-FROM node:${NODE_VERSION}-alpine AS nodebuild
-
-FROM ghcr.io/hassio-addons/base:22.0.0
-
-# Install Node.js
-RUN apk add --no-cache libstdc++ bash
-COPY --from=nodebuild /usr/local/bin/node /usr/local/bin/
-COPY --from=nodebuild /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN \
-    ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
-    ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
-    ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
-RUN corepack enable
-
-ENV SUPERVISOR_TOKEN=""
-VOLUME /config
-
-COPY addon.docker-entrypoint.sh /docker-entrypoint.sh
-RUN chmod +x /docker-entrypoint.sh
-# A bashio function missing from the base image would only show up when the add-on starts.
-RUN bash -c 'source /usr/lib/bashio/bashio.sh; \
-    for name in $(grep -oE "bashio::[a-z0-9_.]*[a-z0-9_]" /docker-entrypoint.sh | sort -u); do \
-      declare -F "$name" > /dev/null || { echo "$name is not in the base image" >&2; exit 1; }; \
-    done'
-
-ARG PACKAGE_VERSION="unknown"
-ENV APP_VERSION="${PACKAGE_VERSION}"
-LABEL \
-  io.hass.version="$PACKAGE_VERSION" \
-  io.hass.type="addon" \
-  io.hass.arch="aarch64|amd64"
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS nodebuild
 
 RUN mkdir /install
 COPY package.tgz /install/package.tgz
-# Install the tarball inside a wrapper project so its "overrides" field
-# actually applies during resolution. `npm install -g <tgz>` ignores
-# transitive overrides, which leaves vulnerable minimatch/path-to-regexp
-# copies in place. The wrapper project plus a symlinked bin avoids that.
+# Install inside a wrapper project in the build stage with --ignore-scripts so
+# transitive overrides apply, lifecycle scripts never run, and npm/npx/corepack
+# never enter any layer of the final runtime image.
 RUN printf '%s\n' \
       '{' \
       '  "name": "hamh-wrapper",' \
@@ -53,8 +22,39 @@ RUN printf '%s\n' \
       '  }' \
       '}' > /install/package.json \
  && cd /install \
- && npm install --omit=dev --no-audit --no-fund \
- && ln -s /install/node_modules/.bin/home-assistant-matter-hub /usr/local/bin/home-assistant-matter-hub \
+ && npm install --omit=dev --ignore-scripts --no-audit --no-fund \
  && rm -rf /install/package.tgz /root/.npm
+
+FROM ghcr.io/hassio-addons/base:22.0.0@sha256:126144576d12ebb4482d79095dd04065d506a51e35059237d01d6ce76991575b
+
+# Install Node.js runtime deps and su-exec for privilege drop (no npm/npx/corepack)
+RUN apk add --no-cache libstdc++ bash su-exec \
+ && addgroup -g 10001 -S hamh \
+ && adduser -u 10001 -S -D -H -h /config/data -s /sbin/nologin -G hamh hamh
+
+COPY --from=nodebuild /usr/local/bin/node /usr/local/bin/node
+COPY --from=nodebuild /install /install
+RUN ln -s /install/node_modules/.bin/home-assistant-matter-hub /usr/local/bin/home-assistant-matter-hub
+
+ENV SUPERVISOR_TOKEN=""
+VOLUME /config
+
+COPY addon.docker-entrypoint.sh /docker-entrypoint.sh
+RUN chmod 0755 /docker-entrypoint.sh
+# Verify bashio functions exist, non-root node runs, and npm/npx/corepack are absent
+RUN bash -c 'source /usr/lib/bashio/bashio.sh; \
+    for name in $(grep -oE "bashio::[a-z0-9_.]*[a-z0-9_]" /docker-entrypoint.sh | sort -u); do \
+      declare -F "$name" > /dev/null || { echo "$name is not in the base image" >&2; exit 1; }; \
+    done' \
+ && su-exec hamh:hamh /usr/local/bin/node --version \
+ && ! command -v npm && ! command -v npx && ! command -v corepack
+
+ARG PACKAGE_VERSION="unknown"
+ENV APP_VERSION="${PACKAGE_VERSION}"
+LABEL \
+  io.hass.version="$PACKAGE_VERSION" \
+  io.hass.type="addon" \
+  io.hass.arch="aarch64|amd64" \
+  org.opencontainers.image.source="https://github.com/rax85/home-assistant-matter-hub"
 
 CMD ["/docker-entrypoint.sh"]

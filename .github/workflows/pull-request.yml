@@ -11,9 +11,30 @@ jobs:
     name: "Verify Code"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+
+      - name: Validate Home Assistant Add-on Metadata
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, yaml
+
+          repo = yaml.safe_load(pathlib.Path("repository.yaml").read_text())
+          assert isinstance(repo, dict) and repo.get("name"), "Invalid repository.yaml"
+
+          cfg = yaml.safe_load(pathlib.Path("hamh/config.yaml").read_text())
+          assert isinstance(cfg, dict), "Invalid hamh/config.yaml"
+          for key in ("name", "version", "slug", "image", "arch"):
+              assert cfg.get(key), f"Missing {key} in hamh/config.yaml"
+          assert cfg["slug"] == "hamh", f"Unexpected slug: {cfg['slug']}"
+          assert cfg["image"] == "ghcr.io/rax85/home-assistant-matter-hub-addon", f"Unexpected image: {cfg['image']}"
+
+          apparmor = pathlib.Path("hamh/apparmor.txt").read_text()
+          profiles = [m.group(1) for line in apparmor.splitlines() if (m := re.match(r"^profile ([^ ]+).*$", line))]
+          assert profiles == ["hamh"], f"Expected single profile 'hamh', got {profiles}"
+          print("Home Assistant Add-on metadata and AppArmor profile validated successfully.")
+          PY
 
       - name: Setup Environment
         uses: ./.github/actions/setup-node
@@ -27,20 +48,20 @@ jobs:
         run: pnpm run test
       - name: Build
         run: pnpm run build
-      # The images ship Node 22 (arm/v7), so boot the package on that
+      # The images ship Node 22, so boot the package on that
       - name: Use Node 22 for the smoke test
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
       - name: Smoke Test Package
         run: bash .github/scripts/package-smoke.sh apps/home-assistant-matter-hub/package.tgz
       - name: Back to the build Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: package.json
 
       - name: Package Artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: package.tgz
           path: apps/home-assistant-matter-hub/package.tgz
@@ -51,7 +72,7 @@ jobs:
     outputs:
       dockerfiles: ${{ steps.dockerfiles.outputs.dockerfiles }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Find Dockerfiles
         id: dockerfiles
         uses: ./.github/actions/find-dockerfiles
@@ -64,13 +85,13 @@ jobs:
       matrix:
         dockerfile: ${{ fromJSON(needs.prepare-docker.outputs.dockerfiles) }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Setup Docker
         uses: ./.github/actions/setup-docker
 
       - name: Package Artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: package.tgz
           path: apps/home-assistant-matter-hub/

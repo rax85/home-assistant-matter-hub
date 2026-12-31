@@ -27,32 +27,30 @@ runs:
       id: meta
       shell: bash
       env:
-        DOCKER_IMAGE_BASENAME: ghcr.io/riddix/home-assistant-matter-hub
+        DOCKER_IMAGE_BASENAME: ghcr.io/rax85/home-assistant-matter-hub
+        INPUT_DOCKERFILE: ${{ inputs.dockerfile }}
       run: |
-        CONTEXT=$(dirname "${{inputs.dockerfile}}")
-        DOCKER_TYPE=$(basename "${{inputs.dockerfile}}" .Dockerfile)
+        CONTEXT=$(dirname "$INPUT_DOCKERFILE")
+        DOCKER_TYPE=$(basename "$INPUT_DOCKERFILE" .Dockerfile)
 
         if [ "$DOCKER_TYPE" = "standalone" ]; then
           DOCKER_IMAGE="${DOCKER_IMAGE_BASENAME}"
-          # Standalone includes arm/v7 for legacy 32-bit ARM devices
-          PLATFORMS="linux/amd64,linux/arm64,linux/arm/v7"
         else
-          DOCKER_IMAGE="${DOCKER_IMAGE_BASENAME}-$DOCKER_TYPE"
-          # Addon: only amd64+arm64 (HA is dropping armv7)
-          PLATFORMS="linux/amd64,linux/arm64"
+          DOCKER_IMAGE="${DOCKER_IMAGE_BASENAME}-${DOCKER_TYPE}"
         fi
-        
-        echo "dockertag=$DOCKER_IMAGE" >> "$GITHUB_OUTPUT" 
+        PLATFORMS="linux/amd64,linux/arm64"
+
+        echo "dockertag=$DOCKER_IMAGE" >> "$GITHUB_OUTPUT"
         echo "context=$CONTEXT" >> "$GITHUB_OUTPUT"
         echo "platforms=$PLATFORMS" >> "$GITHUB_OUTPUT"
 
     - name: Build Docker image
-      uses: docker/build-push-action@v7
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
       with:
-        push: ${{inputs.push}}
+        push: ${{ inputs.push }}
         platforms: ${{ steps.meta.outputs.platforms }}
         context: ${{ steps.meta.outputs.context }}
-        file: ${{inputs.dockerfile}}
+        file: ${{ inputs.dockerfile }}
         build-args: |
           NODE_VERSION=${{ inputs.node-version }}
           PACKAGE_VERSION=${{ inputs.package-version }}

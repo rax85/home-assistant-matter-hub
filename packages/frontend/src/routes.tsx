@@ -29,7 +29,7 @@ export const navigation = {
   settings: "/settings",
   startup: "/startup",
 
-  githubRepository: "https://github.com/riddix/home-assistant-matter-hub/",
+  githubRepository: "https://github.com/rax85/home-assistant-matter-hub/",
   documentation: documentationUrl,
   support: `${documentationUrl}/support`,
   faq: {

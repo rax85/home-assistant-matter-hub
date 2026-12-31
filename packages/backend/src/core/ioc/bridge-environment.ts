@@ -8,9 +8,7 @@ import {
   bridgeNeedsTcpForCameras,
   CAMERA_TCP_CONFIG,
 } from "../../plugins/builtin/camera/camera-tcp-requirement.js";
-import { PluginInstaller } from "../../plugins/plugin-installer.js";
 import { PluginManager } from "../../plugins/plugin-manager.js";
-import { PluginRegistry } from "../../plugins/plugin-registry.js";
 import { Bridge } from "../../services/bridges/bridge.js";
 import { BridgeDataProvider } from "../../services/bridges/bridge-data-provider.js";
 import { BridgeEndpointManager } from "../../services/bridges/bridge-endpoint-manager.js";
@@ -72,16 +70,11 @@ export class BridgeEnvironment extends EnvironmentBase {
 
     const bridgeId = this.get(BridgeDataProvider).id;
     let pluginManager: PluginManager | undefined;
-    let pluginRegistry: PluginRegistry | undefined;
-    let pluginInstaller: PluginInstaller | undefined;
     if (this.storageLocation) {
       pluginManager = new PluginManager(bridgeId, this.storageLocation, {
         url: haClient.baseUrl,
         accessToken: haClient.accessToken,
       });
-      pluginRegistry = new PluginRegistry(this.storageLocation);
-      pluginManager.setRegistry(pluginRegistry);
-      pluginInstaller = new PluginInstaller(this.storageLocation);
     }
 
     this.set(
@@ -94,8 +87,6 @@ export class BridgeEnvironment extends EnvironmentBase {
         bridgeId,
         this.endpointManagerLogger,
         pluginManager,
-        pluginRegistry,
-        pluginInstaller,
       ),
     );
   }

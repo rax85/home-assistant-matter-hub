@@ -1,21 +1,12 @@
 ARG NODE_VERSION="22"
 
-FROM node:${NODE_VERSION}-alpine
-
-ARG PACKAGE_VERSION="unknown"
-ENV HAMH_STORAGE_LOCATION="/data"
-ENV DOCKER_ENV="true"
-ENV APP_VERSION="${PACKAGE_VERSION}"
-VOLUME /data
-
-LABEL package.version="$PACKAGE_VERSION"
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS nodebuild
 
 RUN mkdir /install
 COPY package.tgz /install/package.tgz
-# Install the tarball inside a wrapper project so its "overrides" field
-# actually applies during resolution. `npm install -g <tgz>` ignores
-# transitive overrides, which leaves vulnerable minimatch/path-to-regexp
-# copies in place. The wrapper project plus a symlinked bin avoids that.
+# Install inside a wrapper project in the build stage with --ignore-scripts so
+# transitive overrides apply, lifecycle scripts never run, and npm/npx/corepack
+# never enter any layer of the final runtime image.
 RUN printf '%s\n' \
       '{' \
       '  "name": "hamh-wrapper",' \
@@ -31,9 +22,37 @@ RUN printf '%s\n' \
       '  }' \
       '}' > /install/package.json \
  && cd /install \
- && npm install --omit=dev --no-audit --no-fund \
- && ln -s /install/node_modules/.bin/home-assistant-matter-hub /usr/local/bin/home-assistant-matter-hub \
+ && npm install --omit=dev --ignore-scripts --no-audit --no-fund \
  && rm -rf /install/package.tgz /root/.npm
+
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+
+ARG PACKAGE_VERSION="unknown"
+ENV HAMH_STORAGE_LOCATION="/data"
+ENV DOCKER_ENV="true"
+ENV APP_VERSION="${PACKAGE_VERSION}"
+VOLUME /data
+
+LABEL \
+  package.version="$PACKAGE_VERSION" \
+  org.opencontainers.image.source="https://github.com/rax85/home-assistant-matter-hub"
+
+RUN rm -rf \
+      /usr/local/bin/npm \
+      /usr/local/bin/npx \
+      /usr/local/bin/corepack \
+      /usr/local/bin/yarn \
+      /usr/local/bin/yarnpkg \
+      /usr/local/lib/node_modules \
+      /opt/yarn* \
+ && apk add --no-cache su-exec \
+ && addgroup -g 10001 -S hamh \
+ && adduser -u 10001 -S -D -H -h /data -s /sbin/nologin -G hamh hamh
+
+COPY --from=nodebuild /install /install
+RUN ln -s /install/node_modules/.bin/home-assistant-matter-hub /usr/local/bin/home-assistant-matter-hub \
+ && su-exec hamh:hamh /usr/local/bin/node --version \
+ && ! command -v npm && ! command -v npx && ! command -v corepack
 
 # Port and base path follow the same env vars and normalization as the app.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
@@ -71,4 +90,11 @@ CMD total_mem_mb=$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/
     fi; \
     echo "Memory: total=${total_mem_mb:-?}MB, available=${avail_mem_mb:-?}MB, cgroup=${cgroup_limit_mb:-none}MB -> heap: ${heap_size}MB"; \
     export NODE_OPTIONS="--max-old-space-size=${heap_size}${NODE_OPTIONS:+ ${NODE_OPTIONS}}"; \
+    if [ "$(id -u)" -eq 0 ]; then \
+      mkdir -p "$HAMH_STORAGE_LOCATION"; \
+      chown -R hamh:hamh "$HAMH_STORAGE_LOCATION"; \
+      chmod 700 "$HAMH_STORAGE_LOCATION"; \
+      export HOME="$HAMH_STORAGE_LOCATION"; \
+      exec su-exec hamh:hamh home-assistant-matter-hub start; \
+    fi; \
     exec home-assistant-matter-hub start
