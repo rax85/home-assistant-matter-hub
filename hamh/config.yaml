@@ -1,4 +1,4 @@
-version: "2.2.0"
+version: "2.2.1"
 image: ghcr.io/rax85/home-assistant-matter-hub-addon
 slug: hamh
 name: Home-Assistant-Matter-Hub
