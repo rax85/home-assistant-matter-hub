@@ -1,3 +1,10 @@
+## [2.2.3](https://github.com/rax85/home-assistant-matter-hub/compare/v2.2.2...v2.2.3) (2027-01-01)
+
+
+### Features
+
+* add unified air quality, multi-button events, climate humidity, number controls, and topology preview ([71c12d7](https://github.com/rax85/home-assistant-matter-hub/commit/71c12d78bf6c723c2c4130f09b5a8241b35b0027))
+
 ## [2.2.2](https://github.com/rax85/home-assistant-matter-hub/compare/v2.2.1...v2.2.2) (2026-12-31)
 
 
