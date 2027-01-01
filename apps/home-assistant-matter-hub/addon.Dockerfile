@@ -25,7 +25,7 @@ RUN printf '%s\n' \
  && npm install --omit=dev --ignore-scripts --no-audit --no-fund \
  && rm -rf /install/package.tgz /root/.npm
 
-FROM ghcr.io/hassio-addons/base:22.0.0@sha256:126144576d12ebb4482d79095dd04065d506a51e35059237d01d6ce76991575b
+FROM ghcr.io/hassio-addons/base:22.0.1@sha256:77bd98ec1300ff6f23ddd35856b57bcc99d692c66a9200456cc5dbf3c46ce944
 
 # Install Node.js runtime deps and su-exec for privilege drop (no npm/npx/corepack)
 RUN apk add --no-cache libstdc++ bash su-exec \
