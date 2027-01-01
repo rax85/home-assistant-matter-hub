@@ -6,6 +6,7 @@ import type {
   HomeAssistantFilterMode,
   HomeAssistantMatcher,
 } from "@home-assistant-matter-hub/common";
+import { isAddonTelemetryEntityId } from "../../home-assistant/addon-telemetry-ids.js";
 import type { HomeAssistantLabel } from "../../home-assistant/api/get-registry.js";
 
 /**
@@ -23,6 +24,9 @@ export function testMatchers(
   entityState?: Pick<HomeAssistantEntityState, "attributes">,
   labels?: HomeAssistantLabel[],
 ) {
+  if (isAddonTelemetryEntityId(entity.entity_id)) {
+    return false;
+  }
   if (mode === "all") {
     return matchers.every((matcher) =>
       testMatcher(matcher, device, entity, entityState, labels),

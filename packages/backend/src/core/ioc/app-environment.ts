@@ -7,6 +7,7 @@ import { HomeAssistantActions } from "../../services/home-assistant/home-assista
 import { HomeAssistantClient } from "../../services/home-assistant/home-assistant-client.js";
 import { HomeAssistantConfig } from "../../services/home-assistant/home-assistant-config.js";
 import { HomeAssistantRegistry } from "../../services/home-assistant/home-assistant-registry.js";
+import { HomeAssistantTelemetryService } from "../../services/home-assistant/home-assistant-telemetry.js";
 import { AppSettingsStorage } from "../../services/storage/app-settings-storage.js";
 import { AppStorage } from "../../services/storage/app-storage.js";
 import { BridgeStorage } from "../../services/storage/bridge-storage.js";
@@ -95,6 +96,16 @@ export class AppEnvironment extends EnvironmentBase {
         await this.load(BridgeStorage),
         await this.load(BridgeFactory),
         this.options.bridgeService,
+      ),
+    );
+
+    this.set(
+      HomeAssistantTelemetryService,
+      new HomeAssistantTelemetryService(
+        logger,
+        await this.load(BridgeService),
+        await this.load(HomeAssistantClient),
+        { version: this.options.webApi.version },
       ),
     );
 

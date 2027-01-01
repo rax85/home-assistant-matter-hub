@@ -11,6 +11,7 @@ import { EntityIsolationService } from "../../services/bridges/entity-isolation-
 import { ignoredControllers } from "../../services/bridges/ignored-controllers.js";
 import { HomeAssistantClient } from "../../services/home-assistant/home-assistant-client.js";
 import { HomeAssistantRegistry } from "../../services/home-assistant/home-assistant-registry.js";
+import { HomeAssistantTelemetryService } from "../../services/home-assistant/home-assistant-telemetry.js";
 import { AppSettingsStorage } from "../../services/storage/app-settings-storage.js";
 import { logStartupMemoryGuard } from "../../utils/log-memory.js";
 import { registerShutdown, type ShutdownTargets } from "./graceful-shutdown.js";
@@ -108,18 +109,22 @@ export async function startHandler(
   const webApi$ = appEnvironment.load(WebApi);
   const registry$ = appEnvironment.load(HomeAssistantRegistry);
   const backupService$ = appEnvironment.load(BackupService);
+  const telemetryService$ = appEnvironment.load(HomeAssistantTelemetryService);
 
   // Wire up WebSocket broadcasts for bridge status changes so the frontend
   // sees each Stopped → Starting → Running transition as it happens during
   // startup rather than after the whole set finishes.
-  const [bridgeService, webApi, backupService] = await Promise.all([
-    bridgeService$,
-    webApi$,
-    backupService$,
-  ]);
+  const [bridgeService, webApi, backupService, telemetryService] =
+    await Promise.all([
+      bridgeService$,
+      webApi$,
+      backupService$,
+      telemetryService$,
+    ]);
   Object.assign(shutdownTargets, { bridgeService, backupService });
   bridgeService.onBridgeChanged = (bridgeId) => {
     webApi.websocket.broadcastBridgeUpdate(bridgeId);
+    telemetryService.scheduleSync();
   };
 
   const [haClient, settingsStorage] = await Promise.all([
@@ -132,6 +137,7 @@ export async function startHandler(
   // instead of waiting for the next interval. Only failed bridges are touched.
   haClient.connection.addEventListener("ready", () => {
     bridgeService.recoverFailedBridgesNow();
+    telemetryService.scheduleSync();
   });
 
   // Register graceful shutdown handlers.
@@ -142,6 +148,7 @@ export async function startHandler(
 
   const initBridges = bridgeService.startAll();
   const initApi = webApi.start();
+  telemetryService.start();
 
   const enableAutoRefresh = initBridges
     .then(() => registry$)

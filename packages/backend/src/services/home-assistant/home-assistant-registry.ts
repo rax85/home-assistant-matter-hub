@@ -11,6 +11,7 @@ import { Service } from "../../core/ioc/service.js";
 import { logMemoryUsage } from "../../utils/log-memory.js";
 import { withRetry } from "../../utils/retry.js";
 import { sendHaMessage } from "../../utils/send-ha-message.js";
+import { isAddonTelemetryEntityId } from "./addon-telemetry-ids.js";
 import {
   getAreaRegistry,
   getDeviceRegistry,
@@ -352,7 +353,7 @@ export class HomeAssistantRegistry extends Service {
     // guaranteed on older HA versions, so a failure there never blocks the
     // whole reload.
     const timeoutMs = this.options.messageTimeoutMs;
-    const [entityRegistry, statesList, deviceRegistry, labels, areas] =
+    const [rawEntityRegistry, rawStatesList, deviceRegistry, labels, areas] =
       await Promise.all([
         getRegistry(connection, timeoutMs),
         sendHaMessage<HassEntity[]>(
@@ -391,6 +392,15 @@ export class HomeAssistantRegistry extends Service {
           }));
         }),
       ]);
+    // Exclude our own add-on dashboard telemetry entities before fingerprinting
+    // or building entity maps so telemetry updates never cause refresh churn or
+    // get bridged into Matter controllers.
+    const entityRegistry = rawEntityRegistry.filter(
+      (e) => !isAddonTelemetryEntityId(e.entity_id),
+    );
+    const statesList = rawStatesList.filter(
+      (s) => !isAddonTelemetryEntityId(s.entity_id),
+    );
     if (this.wantsAliases()) {
       await this.loadAliases(entityRegistry, timeoutMs);
     }
