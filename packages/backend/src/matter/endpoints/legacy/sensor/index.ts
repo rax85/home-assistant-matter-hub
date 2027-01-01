@@ -13,6 +13,7 @@ import { CarbonMonoxideSensorType } from "./devices/carbon-monoxide-sensor.js";
 import { Co2SensorType } from "./devices/co2-sensor.js";
 import { ElectricalMeterType } from "./devices/electrical-meter.js";
 import { FlowSensorType } from "./devices/flow-sensor.js";
+import { FormaldehydeSensorType } from "./devices/formaldehyde-sensor.js";
 import { HumiditySensorType } from "./devices/humidity-sensor.js";
 import { IlluminanceSensorType } from "./devices/illuminance-sensor.js";
 import { NitrogenDioxideSensorType } from "./devices/nitrogen-dioxide-sensor.js";
@@ -109,6 +110,9 @@ export function SensorDevice(
   }
   if (deviceClass === SensorDeviceClass.pm1) {
     return Pm1SensorType.set({ homeAssistantEntity });
+  }
+  if (deviceClass === SensorDeviceClass.formaldehyde) {
+    return FormaldehydeSensorType.set({ homeAssistantEntity });
   }
   if (deviceClass === SensorDeviceClass.radon) {
     return RadonSensorType.set({ homeAssistantEntity });

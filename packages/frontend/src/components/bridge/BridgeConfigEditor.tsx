@@ -27,6 +27,7 @@ import { BridgeObjectFieldTemplate } from "./rjsf/BridgeObjectFieldTemplate.tsx"
 import { CompactArrayFieldTemplate } from "./rjsf/CompactArrayFieldTemplate.tsx";
 import { EntityFilterRuleField } from "./rjsf/EntityFilterRuleField.tsx";
 import { FeatureFlagsField } from "./rjsf/FeatureFlagsField.tsx";
+import { TopologyDiffPreview } from "./TopologyDiffPreview.tsx";
 
 enum BridgeEditorMode {
   JSON_EDITOR = "JSON_EDITOR",
@@ -250,6 +251,14 @@ export const BridgeConfigEditor = (props: BridgeConfigEditorProps) => {
             />
           </CardContent>
         </Card>
+
+        {props.bridgeId && (
+          <TopologyDiffPreview
+            bridgeId={props.bridgeId}
+            savedBridge={props.bridge}
+            draftConfig={config as Partial<BridgeConfig> | undefined}
+          />
+        )}
 
         <Grid container>
           <Grid size={{ xs: 6, sm: 4, md: 3 }}>

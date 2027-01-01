@@ -114,6 +114,55 @@ export function notifyLightTurnedOff(
   lastTurnOffTimestamps.set(entityId, { ts: now, haLastChanged });
 }
 
+/**
+ * Shared #434 check: Google's "turn off the room" sends OnOff.off followed ~10ms
+ * later by moveToLevelWithOnOff carrying the level to remember. Returns true
+ * while the Matter off is fresh and HA has not reported a newer "on".
+ */
+export function shouldSuppressPostOffMoveToLevel(
+  entityId: string,
+  haState: { state?: string; last_changed?: string } | undefined,
+  onOffIsFalse: boolean,
+): { suppress: boolean; sinceTurnOff: number | null } {
+  const lastTurnOff = lastTurnOffTimestamps.get(entityId);
+  const sinceTurnOff = lastTurnOff != null ? Date.now() - lastTurnOff.ts : null;
+  const freshHaOn =
+    haState?.state === "on" &&
+    lastTurnOff != null &&
+    haState.last_changed !== lastTurnOff.haLastChanged;
+  const suppress =
+    sinceTurnOff != null &&
+    sinceTurnOff < offSuppressionWindowMs &&
+    !freshHaOn &&
+    onOffIsFalse;
+  return { suppress, sinceTurnOff };
+}
+
+/**
+ * Shared #142 check: opt-in Alexa workaround for on() followed by
+ * moveToLevel(maxLevel) within 200ms after subscription renewal.
+ */
+export function shouldSuppressAlexaReset(
+  entityId: string,
+  level: number,
+  maxLevel: number,
+  context: { fabric?: FabricIndex },
+  env: Environment,
+): { suppress: boolean; timeSinceTurnOn: number } {
+  const { featureFlags } = env.get(BridgeDataProvider);
+  if (
+    featureFlags?.alexaPreserveBrightnessOnTurnOn === true &&
+    commandFromAlexa(context, env)
+  ) {
+    const lastTurnOn = lastTurnOnTimestamps.get(entityId);
+    const timeSinceTurnOn = lastTurnOn ? Date.now() - lastTurnOn : Infinity;
+    if (level >= maxLevel && timeSinceTurnOn < 200) {
+      return { suppress: true, timeSinceTurnOn };
+    }
+  }
+  return { suppress: false, timeSinceTurnOn: Infinity };
+}
+
 const logger = Logger.get("LevelControlServer");
 
 export interface LevelControlConfig {

@@ -157,17 +157,33 @@ export class EntityMappingSync {
     entityId: string,
   ): (string | null)[] | null {
     const r = this.registry;
+    if (entityId.startsWith("climate.")) {
+      const humId =
+        mapping?.humidityEntity || r.climateCompanionHumidity?.(entityId);
+      if (!humId || humId === entityId) return null;
+      return [humId];
+    }
     if (!this.composes || !r.isAutoComposedDevicesEnabled?.()) return null;
     if (entityId.startsWith("sensor.")) {
       const companions = r.composedTemperatureCompanions(entityId);
-      return companions
-        ? [
-            companions.humidityEntityId,
-            companions.pressureEntityId,
-            companions.illuminanceEntityId,
-            companions.occupancyEntityId,
-          ].map((id) =>
-            id && r.initialStateIncludingUnfiltered(id) ? id : null,
+      if (companions) {
+        return [
+          companions.humidityEntityId,
+          companions.pressureEntityId,
+          companions.illuminanceEntityId,
+          companions.occupancyEntityId,
+        ].map((id) =>
+          id && r.initialStateIncludingUnfiltered(id) ? id : null,
+        );
+      }
+      const aqIds = r.unifiedAirQualityCompanionIds?.(entityId) ?? [];
+      return aqIds.length > 0 ? [...aqIds] : null;
+    }
+    if (entityId.startsWith("event.")) {
+      const eventIds = r.composedEventCompanions?.(entityId) ?? [];
+      return eventIds.length > 0
+        ? eventIds.map((id) =>
+            r.initialStateIncludingUnfiltered(id) ? id : null,
           )
         : null;
     }
@@ -245,28 +261,92 @@ export class EntityMappingSync {
     const slots = Array.isArray(storedCompanions)
       ? this.companions(mapping, entityId)
       : null;
-    if (Array.isArray(storedCompanions) && slots) {
-      const grouped = isFan
-        ? undefined
-        : this.registry.composedTemperatureCompanions(entityId);
-      const sources = [
-        grouped?.humidityEntityId,
-        grouped?.pressureEntityId,
-        grouped?.illuminanceEntityId,
-        grouped?.occupancyEntityId,
-      ];
-      const kept = slots.map((slot, i) => {
-        const id = storedCompanions[i];
-        if (typeof id !== "string") return slot;
-        const keep = isFan
-          ? this.stillOnDevice(id, deviceId)
-          : slot == null && id === sources[i];
-        return keep ? id : slot;
-      });
-      if (kept.some((id) => id != null)) {
-        const live = parseTuple(fingerprint);
-        live[at] = kept;
-        fingerprint = JSON.stringify(live);
+    if (Array.isArray(storedCompanions)) {
+      const grouped =
+        !isFan && entityId.startsWith("sensor.")
+          ? this.registry.composedTemperatureCompanions(entityId)
+          : undefined;
+      const isVariableSet =
+        entityId.startsWith("event.") ||
+        (entityId.startsWith("sensor.") && !grouped);
+      if (slots && (grouped || isFan)) {
+        const sources = grouped
+          ? [
+              grouped.humidityEntityId,
+              grouped.pressureEntityId,
+              grouped.illuminanceEntityId,
+              grouped.occupancyEntityId,
+            ]
+          : undefined;
+        const kept = slots.map((slot, i) => {
+          const id = storedCompanions[i];
+          if (typeof id !== "string") return slot;
+          const keep = sources
+            ? slot == null && id === sources[i]
+            : this.stillOnDevice(id, deviceId);
+          return keep ? id : slot;
+        });
+        if (kept.some((id) => id != null)) {
+          const live = parseTuple(fingerprint);
+          live[at] = kept;
+          fingerprint = JSON.stringify(live);
+        }
+      } else if (entityId.startsWith("climate.")) {
+        // Keep climate companion humidity across transient HA restarts when
+        // the sensor still exists enabled on the device (or manually mapped).
+        const liveHum = slots?.[0] ?? null;
+        const storedHum =
+          typeof storedCompanions[0] === "string"
+            ? storedCompanions[0]
+            : undefined;
+        if (
+          liveHum == null &&
+          storedHum &&
+          (this.stillOnDevice(storedHum, deviceId) ||
+            (mapping?.humidityEntity === storedHum &&
+              this.registry.fullEntities[storedHum]?.disabled_by == null))
+        ) {
+          const live = parseTuple(fingerprint);
+          live[at] = [storedHum];
+          fingerprint = JSON.stringify(live);
+        }
+      } else if (
+        isVariableSet &&
+        this.composes &&
+        this.registry.isAutoComposedDevicesEnabled?.()
+      ) {
+        // Variable-length companion sets (unified AQ, multi-button events):
+        // preserve any stored companion still enabled on the same device whose
+        // state temporarily vanished during an HA restart, matching by entity
+        // ID rather than positional index.
+        const currentIds = new Set(
+          (slots ?? []).filter((id): id is string => typeof id === "string"),
+        );
+        const preserved: string[] = [];
+        for (const id of storedCompanions) {
+          if (typeof id !== "string") continue;
+          if (currentIds.has(id)) {
+            preserved.push(id);
+            continue;
+          }
+          if (
+            !this.registry.initialStateIncludingUnfiltered(id) &&
+            this.stillOnDevice(id, deviceId)
+          ) {
+            preserved.push(id);
+          }
+        }
+        for (const id of currentIds) {
+          if (!preserved.includes(id)) preserved.push(id);
+        }
+        const normalized = entityId.startsWith("sensor.")
+          ? preserved.sort()
+          : preserved;
+        if (normalized.length > 0) {
+          const live = parseTuple(fingerprint);
+          live[at] = normalized;
+          fingerprint = JSON.stringify(live);
+        }
       }
     }
     if (fingerprintBattery(fingerprint) != null || !storedFingerprint)

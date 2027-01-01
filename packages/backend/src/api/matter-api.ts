@@ -1,4 +1,5 @@
 import {
+  type BridgeFeatureFlags,
   bridgeConfigSchema,
   type CreateBridgeRequest,
   createBridgeRequestSchema,
@@ -13,6 +14,7 @@ import express from "express";
 import { removePluginFiles } from "../plugins/plugin-storage.js";
 import { entityNamesFrom } from "../services/bridges/bridge-registry.js";
 import type { BridgeService } from "../services/bridges/bridge-service.js";
+import { computeBridgeTopologyDiff } from "../services/bridges/bridge-topology-preview.js";
 import {
   FilterTimeoutError,
   testMatchers,
@@ -33,6 +35,15 @@ import {
 import { endpointToJson } from "../utils/json/endpoint-to-json.js";
 
 const ajv = new Ajv();
+const topologyPreviewSchema = {
+  type: "object",
+  properties: {
+    filter: bridgeConfigSchema.properties?.filter,
+    featureFlags: bridgeConfigSchema.properties?.featureFlags,
+  },
+  required: ["filter"],
+  additionalProperties: false,
+};
 const priorityUpdatesSchema = {
   type: "object",
   properties: {
@@ -607,6 +618,56 @@ export function matterApi(
       deviceNames: sort(deviceNames),
       productNames: sort(productNames),
     });
+  });
+
+  router.post("/bridges/:bridgeId/topology-preview", async (req, res) => {
+    const bridgeId = req.params.bridgeId;
+    const bridge = bridgeService.get(bridgeId);
+    if (!bridge) {
+      res.status(404).send("Not Found");
+      return;
+    }
+    if (!haRegistry) {
+      res.status(503).json({ error: "Home Assistant registry not available" });
+      return;
+    }
+    const body = req.body as {
+      filter: HomeAssistantFilter;
+      featureFlags?: BridgeFeatureFlags;
+    };
+    if (!ajv.validate(topologyPreviewSchema, body)) {
+      const details =
+        ajv.errors
+          ?.map((e) => `${e.instancePath || "/"}: ${e.message}`)
+          .join("; ") ?? "Invalid filter configuration";
+      res.status(400).json({ error: `Validation failed: ${details}` });
+      return;
+    }
+
+    try {
+      const fabrics = bridge.data.commissioning?.fabrics ?? [];
+      const isCommissioned =
+        !!bridge.data.commissioning?.isCommissioned && fabrics.length > 0;
+      const diff = computeBridgeTopologyDiff({
+        bridgeData: bridge.data,
+        draftFilter: body.filter,
+        draftFeatureFlags: body.featureFlags,
+        haRegistry,
+        mappingStorage,
+        identityStorage,
+        isCommissioned,
+        fabricCount: fabrics.length,
+      });
+      res.status(200).json(diff);
+    } catch (e) {
+      if (e instanceof FilterTimeoutError) {
+        res.status(400).json({ error: e.message });
+        return;
+      }
+      res.status(500).json({
+        error: e instanceof Error ? e.message : "Unknown error",
+      });
+    }
   });
 
   router.post("/filter-preview", async (req, res) => {

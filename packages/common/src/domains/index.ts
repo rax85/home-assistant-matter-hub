@@ -8,6 +8,7 @@ export * from "./lawn-mower.js";
 export * from "./light.js";
 export * from "./lock.js";
 export * from "./media-player.js";
+export * from "./number.js";
 export * from "./sensor.js";
 export * from "./vacuum.js";
 export * from "./water-heater.js";

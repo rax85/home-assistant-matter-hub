@@ -302,6 +302,22 @@ describe("endpoint mapping integration", () => {
         }),
       ],
       [
+        "number",
+        createEntity("number.chime_volume", "50", {
+          min: 0,
+          max: 100,
+          step: 1,
+        }),
+      ],
+      [
+        "input_number",
+        createEntity("input_number.vent_level", "30", {
+          min: 0,
+          max: 100,
+          step: 5,
+        }),
+      ],
+      [
         "event",
         createEntity("event.doorbell1", "2026-01-01T00:00:00", {
           device_class: "doorbell",

@@ -1057,6 +1057,38 @@
     "matchCount_other": "{{count}} entities match",
     "hide": "Hide Preview"
   },
+  "topologyPreview": {
+    "title": "Pending Endpoint Changes",
+    "loading": "Calculating endpoint changes...",
+    "fetchFailed": "Failed to preview endpoint changes",
+    "retry": "Retry",
+    "noChanges": "No endpoint topology changes detected.",
+    "endpointCountChange": "{{before}} → {{after}} Matter endpoints",
+    "summaryAdded": "+{{count}} added",
+    "summaryRemoved": "-{{count}} removed",
+    "summaryAbsorbed": "{{count}} composed into parent",
+    "summaryRecomposed": "~{{count}} reshaped",
+    "summaryUnchanged": "{{count}} unchanged",
+    "showDetails": "Show details",
+    "hideDetails": "Hide details",
+    "sectionAdded": "Endpoints to add ({{count}})",
+    "sectionRemoved": "Endpoints to remove ({{count}})",
+    "sectionAbsorbed": "Absorbed into composed endpoints ({{count}})",
+    "sectionRecomposed": "Reshaped endpoints ({{count}})",
+    "absorbedInto": "merged into {{parent}}",
+    "commissionedWarning": "This bridge is paired with {{count}} controller fabric(s). Removing, merging, or reshaping endpoints may require re-assigning rooms or automations in connected controllers.",
+    "serverModeChangedWarning": "Switching Server Mode changes the Matter node architecture and requires restarting HAMH (and re-pairing connected controllers).",
+    "serverModeCapWarning": "Server Mode caps exposed devices at 10; additional matching entities will be omitted.",
+    "kinds": {
+      "standalone": "Standalone",
+      "composed_sensor": "Composed Sensor",
+      "unified_air_quality": "Unified Air Quality",
+      "composed_event": "Multi-Button Controller",
+      "composed_air_purifier": "Composed Air Purifier",
+      "composed_climate_fan": "Thermostat + Fan",
+      "user_composed": "Custom Composed"
+    }
+  },
   "preflight": {
     "title": "Network preflight",
     "hideFix": "Hide fix",

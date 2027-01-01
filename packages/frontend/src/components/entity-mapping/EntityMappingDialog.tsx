@@ -670,6 +670,10 @@ export function EntityMappingDialog({
   // Show temperature/humidity entity fields for air purifiers (manual sensor mapping)
   const showAirPurifierSensorFields = matterDeviceType === "air_purifier";
 
+  // Show companion humidity entity field for thermostats/climate entities
+  const showClimateHumidityField =
+    matterDeviceType === "thermostat" || currentDomain === "climate";
+
   // Show swap open/close option for covers
   const showCoverSwapField =
     matterDeviceType === "window_covering" || currentDomain === "cover";
@@ -1309,6 +1313,19 @@ export function EntityMappingDialog({
             />
           </>
         )}
+
+        {showClimateHumidityField &&
+          !showHumidityBatteryFields &&
+          !showAirPurifierSensorFields && (
+            <EntityAutocomplete
+              value={humidityEntity}
+              onChange={setHumidityEntity}
+              label={t("mapping.dialog.humiditySensor")}
+              placeholder="sensor.thermostat_humidity"
+              helperText={t("mapping.dialog.humiditySensorHelp")}
+              domain="sensor"
+            />
+          )}
 
         {showEnergyFields && (
           <>

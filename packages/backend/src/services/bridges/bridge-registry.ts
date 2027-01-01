@@ -1,6 +1,7 @@
 import type {
   BridgeFeatureFlags,
   CleanAreaRoom,
+  ClimateDeviceAttributes,
   EntityMappingConfig,
   EntityNames,
   HomeAssistantDeviceRegistry,
@@ -19,6 +20,10 @@ import {
 } from "@home-assistant-matter-hub/common";
 import { Logger } from "@matter/general";
 import { keys, pickBy, values } from "lodash-es";
+import {
+  type AirQualityCompanions,
+  listAirQualityCompanionEntityIds,
+} from "../../matter/endpoints/legacy/sensor/devices/unified-air-quality-sensor.js";
 import { convertPressureToHpa } from "../../utils/converters/pressure.js";
 import { resolveDisplayName } from "../../utils/node-label.js";
 import { sendHaMessage } from "../../utils/send-ha-message.js";
@@ -92,6 +97,75 @@ const OCCUPANCY_BINARY_CLASSES = new Set([
   "moving",
 ]);
 
+const AQ_CLASS_PRIORITY: readonly SensorDeviceClass[] = [
+  SensorDeviceClass.aqi,
+  SensorDeviceClass.pm25,
+  SensorDeviceClass.carbon_dioxide,
+  SensorDeviceClass.volatile_organic_compounds,
+  SensorDeviceClass.volatile_organic_compounds_parts,
+  SensorDeviceClass.pm10,
+  SensorDeviceClass.pm1,
+  SensorDeviceClass.formaldehyde,
+  SensorDeviceClass.radon,
+  SensorDeviceClass.carbon_monoxide,
+  SensorDeviceClass.nitrogen_dioxide,
+  SensorDeviceClass.ozone,
+];
+
+const AQ_CLASS_RANK = new Map<string, number>(
+  AQ_CLASS_PRIORITY.map((cls, idx) => [cls, idx]),
+);
+
+// Matter CommonNumber namespace ends at Thirty (tag 30); cap grouped button
+// sub-endpoints per ComposedEventEndpoint so every sibling receives a valid tag.
+const MAX_COMPOSED_EVENT_BUTTONS = 30;
+
+const AQ_SLOT_BY_CLASS: Partial<
+  Record<SensorDeviceClass, keyof AirQualityCompanions>
+> = {
+  [SensorDeviceClass.aqi]: "aqiEntityId",
+  [SensorDeviceClass.pm1]: "pm1EntityId",
+  [SensorDeviceClass.pm25]: "pm25EntityId",
+  [SensorDeviceClass.pm10]: "pm10EntityId",
+  [SensorDeviceClass.carbon_dioxide]: "co2EntityId",
+  [SensorDeviceClass.volatile_organic_compounds]: "tvocEntityId",
+  [SensorDeviceClass.volatile_organic_compounds_parts]: "tvocEntityId",
+  [SensorDeviceClass.carbon_monoxide]: "coEntityId",
+  [SensorDeviceClass.nitrogen_dioxide]: "no2EntityId",
+  [SensorDeviceClass.ozone]: "ozoneEntityId",
+  [SensorDeviceClass.formaldehyde]: "formaldehydeEntityId",
+  [SensorDeviceClass.radon]: "radonEntityId",
+};
+
+const EVENT_BUTTON_INDEX_RE =
+  /(?:button|scene|key|switch|btn|channel|ep)[_\s.-]*0*(\d+)\b/i;
+const TRAILING_INDEX_RE = /(?:^|[_\s.-])0*(\d+)$/;
+
+function eventButtonOrderKey(
+  entity: HomeAssistantEntityRegistry,
+  state?: HomeAssistantEntityState,
+): [number, string] {
+  const labels = [
+    entity.entity_id,
+    entity.original_name,
+    entity.name,
+    state?.attributes?.friendly_name,
+  ].filter((s): s is string => typeof s === "string" && s.length > 0);
+  for (const label of labels) {
+    const named = EVENT_BUTTON_INDEX_RE.exec(label);
+    if (named) {
+      return [Number.parseInt(named[1], 10), entity.entity_id];
+    }
+  }
+  for (const label of labels) {
+    const trailing = TRAILING_INDEX_RE.exec(label);
+    if (trailing) {
+      return [Number.parseInt(trailing[1], 10), entity.entity_id];
+    }
+  }
+  return [Number.POSITIVE_INFINITY, entity.entity_id];
+}
+
 function temperatureAnchorRank(
   entity: HomeAssistantEntityRegistry,
   state?: HomeAssistantEntityState,
@@ -117,6 +191,7 @@ type CompanionPass = {
   manualPressure: Set<string>;
   sharingBattery: Set<string>;
   inferredClasses: Map<string, SensorDeviceClass>;
+  silent: boolean;
 };
 
 /** The UI, device and area name of an entity (#589, #580), never for Matter. */
@@ -167,6 +242,9 @@ export class BridgeRegistry {
     string,
     SensorDeviceClass
   >();
+  private _climateCompanionHumidity = new Map<string, string>();
+  private _airQualityCompanions = new Map<string, AirQualityCompanions>();
+  private _eventCompanions = new Map<string, string[]>();
   // Every refresh resolves again, so name an ignored mapping only once.
   private readonly reportedCompanions = new Set<string>();
   // Track entities consumed by composed devices (e.g., sensors/climate grouped under air purifier)
@@ -577,6 +655,26 @@ export class BridgeRegistry {
     entityId: string,
   ): TemperatureCompanions | undefined {
     return this._temperatureCompanions.get(entityId);
+  }
+
+  climateCompanionHumidity(entityId: string): string | undefined {
+    return this._climateCompanionHumidity.get(entityId);
+  }
+
+  unifiedAirQualityCompanions(
+    entityId: string,
+  ): AirQualityCompanions | undefined {
+    return this._airQualityCompanions.get(entityId);
+  }
+
+  unifiedAirQualityCompanionIds(entityId: string): string[] {
+    const companions = this._airQualityCompanions.get(entityId);
+    if (!companions) return [];
+    return listAirQualityCompanionEntityIds(companions, entityId);
+  }
+
+  composedEventCompanions(entityId: string): string[] | undefined {
+    return this._eventCompanions.get(entityId);
   }
 
   isTemperatureCompanionSharingBattery(entityId: string): boolean {
@@ -1036,15 +1134,18 @@ export class BridgeRegistry {
     private readonly registry: HomeAssistantRegistry,
     private readonly dataProvider: BridgeDataProvider,
     private readonly client?: HomeAssistantClient,
+    autoRefresh = true,
   ) {
-    try {
-      this.refresh();
-    } catch (e) {
-      // the bridge must still be built, its start reports the error
-      BridgeRegistry.filterLogger.warn(
-        `Bridge "${this.dataProvider.name}": first refresh failed:`,
-        e,
-      );
+    if (autoRefresh) {
+      try {
+        this.refresh();
+      } catch (e) {
+        // the bridge must still be built, its start reports the error
+        BridgeRegistry.filterLogger.warn(
+          `Bridge "${this.dataProvider.name}": first refresh failed:`,
+          e,
+        );
+      }
     }
   }
 
@@ -1122,6 +1223,7 @@ export class BridgeRegistry {
     mappingOf?: (entityId: string) => EntityMappingConfig | undefined,
     hasReservedEndpoint?: (entity: HomeAssistantEntityRegistry) => boolean,
     standalone = false,
+    silent = false,
   ) {
     // Filter first: a timeout leaves the current entity list and claims intact.
     let waitingForClass = false;
@@ -1133,6 +1235,9 @@ export class BridgeRegistry {
     );
     const deviceClasses = new Map<string, FilterDeviceClass>();
     const grouped = new Map<string, TemperatureCompanions>();
+    const climateHumidity = new Map<string, string>();
+    const airQualityGrouped = new Map<string, AirQualityCompanions>();
+    const eventGrouped = new Map<string, string[]>();
     const claimed = new Set<string>();
     const sharingBattery = new Set<string>();
     const inferredClasses = new Map<string, SensorDeviceClass>();
@@ -1194,6 +1299,14 @@ export class BridgeRegistry {
           }
         }
 
+        const climateDevices = new Set<string>();
+        for (const entity of values(selected)) {
+          if (!entity.entity_id.startsWith("climate.")) continue;
+          const m = mappingOf?.(entity.entity_id);
+          if (m?.disabled) continue;
+          if (entity.device_id) climateDevices.add(entity.device_id);
+        }
+
         const ambientTempDevices = new Set<string>();
         for (const entity of values(this.registry.entities)) {
           if (
@@ -1215,11 +1328,382 @@ export class BridgeRegistry {
           }
         }
 
+        // Pass 1: Thermostat companion humidity sensor auto-discovery (#5).
+        // Runs before air quality and temperature passes so a Z-Wave thermostat
+        // owns its device's humidity sensor instead of leaving a stray tile.
+        for (const entity of values(selected)) {
+          const entityId = entity.entity_id;
+          if (!entityId.startsWith("climate.")) continue;
+          const mapping = mappingOf?.(entityId);
+          if (
+            mapping?.disabled ||
+            mapping?.composedEntities?.length ||
+            userComposedSubs.has(entityId)
+          ) {
+            continue;
+          }
+          const manualHum = mapping?.humidityEntity;
+          if (manualHum) {
+            const source = this.registry.entities[manualHum];
+            if (source && source.disabled_by == null) {
+              climateHumidity.set(entityId, manualHum);
+              if (!standalone && this.isAutoComposedDevicesEnabled()) {
+                claimed.add(manualHum);
+              }
+            }
+            continue;
+          }
+          if (!this.isAutoHumidityMappingEnabled() || !entity.device_id) {
+            continue;
+          }
+          const climateState = this.registry.states[entityId];
+          const hasNativeHumidity =
+            (climateState?.attributes as ClimateDeviceAttributes | undefined)
+              ?.current_humidity != null;
+          const priorHumId = this._climateCompanionHumidity.get(entityId);
+          if (hasNativeHumidity && !priorHumId) {
+            continue;
+          }
+          const priorEntity = priorHumId
+            ? this.registry.entities[priorHumId]
+            : undefined;
+          const sameDevice = this.entitiesOfDevice(entity.device_id);
+          const candidates =
+            priorEntity && priorEntity.device_id === entity.device_id
+              ? [priorEntity, ...sameDevice]
+              : sameDevice;
+          for (const source of candidates) {
+            if (
+              !source ||
+              source.disabled_by != null ||
+              !this.isVisibleEntity(source)
+            ) {
+              continue;
+            }
+            const id = source.entity_id;
+            if (
+              !id.startsWith("sensor.") ||
+              claimed.has(id) ||
+              userComposedSubs.has(id)
+            ) {
+              continue;
+            }
+            if (deviceClasses.get(id)?.value !== SensorDeviceClass.humidity) {
+              continue;
+            }
+            const sourceMapping = mappingOf?.(id);
+            if (
+              sourceMapping?.disabled ||
+              sourceMapping?.composedEntities?.length ||
+              (sourceMapping?.matterDeviceType &&
+                sourceMapping.matterDeviceType !== "humidity_sensor")
+            ) {
+              continue;
+            }
+            if (
+              testMatchers(
+                this.dataProvider.filter.exclude,
+                this.registry.devices[source.device_id],
+                source,
+                "any",
+                { attributes: { device_class: SensorDeviceClass.humidity } },
+                this.registry.labels,
+              )
+            ) {
+              continue;
+            }
+            climateHumidity.set(entityId, id);
+            if (!standalone && this.isAutoComposedDevicesEnabled()) {
+              claimed.add(id);
+            }
+            break;
+          }
+        }
+
+        // Track humidity sensors explicitly mapped onto temperature sensors so
+        // unified air quality stacking never steals them (#11).
+        const manualTempHumidity = new Set<string>();
+        if (mappingOf) {
+          for (const entity of values(selected)) {
+            if (
+              !entity.entity_id.startsWith("sensor.") ||
+              deviceClasses.get(entity.entity_id)?.value !==
+                SensorDeviceClass.temperature
+            ) {
+              continue;
+            }
+            const m = mappingOf(entity.entity_id);
+            if (!m?.disabled && m?.humidityEntity) {
+              manualTempHumidity.add(m.humidityEntity);
+            }
+          }
+        }
+
+        // Pass 2: Unified Multi-Metric Air Quality Sensor (Matter 0x002C) (#1).
+        // Stacks AQ/concentration sensors (and ambient temp + humidity on pure
+        // AQ monitors) onto a single AirQualitySensorDevice endpoint.
+        if (!standalone && this.isAutoComposedDevicesEnabled()) {
+          const aqByDevice = new Map<
+            string,
+            Array<{
+              entity: HomeAssistantEntityRegistry;
+              deviceClass: SensorDeviceClass;
+              rank: number;
+            }>
+          >();
+          for (const entity of values(selected)) {
+            const entityId = entity.entity_id;
+            if (!entityId.startsWith("sensor.") || !entity.device_id) continue;
+            if (claimed.has(entityId) || userComposedSubs.has(entityId))
+              continue;
+            const cls = deviceClasses.get(entityId)?.value as
+              | SensorDeviceClass
+              | undefined;
+            if (!cls) continue;
+            const rank = AQ_CLASS_RANK.get(cls);
+            if (rank === undefined) continue;
+            const mapping = mappingOf?.(entityId);
+            // Honor explicit matterDeviceType overrides by keeping those
+            // sensors out of automatic AQ stacking (avoiding silent claim loss).
+            if (
+              mapping?.disabled ||
+              mapping?.composedEntities?.length ||
+              mapping?.matterDeviceType
+            ) {
+              continue;
+            }
+            const list = aqByDevice.get(entity.device_id);
+            const item = { entity, deviceClass: cls, rank };
+            if (list) list.push(item);
+            else aqByDevice.set(entity.device_id, [item]);
+          }
+
+          for (const [deviceId, candidates] of aqByDevice) {
+            candidates.sort(
+              (a, b) =>
+                a.rank - b.rank ||
+                a.entity.entity_id.localeCompare(b.entity.entity_id),
+            );
+            const anchor = candidates[0];
+            const slots: AirQualityCompanions = {};
+            for (const candidate of candidates) {
+              const slotKey = AQ_SLOT_BY_CLASS[candidate.deviceClass];
+              if (!slotKey || slots[slotKey]) continue;
+              slots[slotKey] = candidate.entity.entity_id;
+            }
+
+            // Fold ambient temperature + humidity onto the unified AQ sensor
+            // unless the device is an air purifier, climate thermostat, or has
+            // illuminance/occupancy siblings better kept on ComposedSensor.
+            const sameDevice = this.entitiesOfDevice(deviceId);
+            const hasMotionOrLuxSibling = sameDevice.some((source) => {
+              if (
+                source.disabled_by != null ||
+                !this.isVisibleEntity(source) ||
+                claimed.has(source.entity_id) ||
+                userComposedSubs.has(source.entity_id)
+              ) {
+                return false;
+              }
+              const cls = deviceClasses.get(source.entity_id)?.value;
+              const isMatch =
+                (source.entity_id.startsWith("sensor.") &&
+                  cls === SensorDeviceClass.illuminance) ||
+                (source.entity_id.startsWith("binary_sensor.") &&
+                  cls != null &&
+                  OCCUPANCY_BINARY_CLASSES.has(cls));
+              if (!isMatch) return false;
+              const m = mappingOf?.(source.entity_id);
+              if (m?.disabled || m?.composedEntities?.length) return false;
+              return !testMatchers(
+                this.dataProvider.filter.exclude,
+                this.registry.devices[source.device_id],
+                source,
+                "any",
+                { attributes: { device_class: cls } },
+                this.registry.labels,
+              );
+            });
+
+            if (
+              !airPurifierDevices.has(deviceId) &&
+              !climateDevices.has(deviceId) &&
+              !hasMotionOrLuxSibling
+            ) {
+              const tempCandidates = sameDevice
+                .filter((source) => {
+                  const id = source.entity_id;
+                  if (
+                    !id.startsWith("sensor.") ||
+                    source.disabled_by != null ||
+                    !this.isVisibleEntity(source) ||
+                    claimed.has(id) ||
+                    userComposedSubs.has(id) ||
+                    airPurifierTemps.has(id)
+                  ) {
+                    return false;
+                  }
+                  if (
+                    deviceClasses.get(id)?.value !==
+                    SensorDeviceClass.temperature
+                  ) {
+                    return false;
+                  }
+                  if (
+                    temperatureAnchorRank(source, this.registry.states[id]) >= 2
+                  ) {
+                    return false;
+                  }
+                  const m = mappingOf?.(id);
+                  if (
+                    m?.disabled ||
+                    m?.composedEntities?.length ||
+                    m?.humidityEntity ||
+                    m?.pressureEntity ||
+                    (m?.matterDeviceType &&
+                      m.matterDeviceType !== "temperature_sensor")
+                  ) {
+                    return false;
+                  }
+                  return !testMatchers(
+                    this.dataProvider.filter.exclude,
+                    this.registry.devices[source.device_id],
+                    source,
+                    "any",
+                    {
+                      attributes: {
+                        device_class: SensorDeviceClass.temperature,
+                      },
+                    },
+                    this.registry.labels,
+                  );
+                })
+                .sort(
+                  (a, b) =>
+                    temperatureAnchorRank(
+                      a,
+                      this.registry.states[a.entity_id],
+                    ) -
+                      temperatureAnchorRank(
+                        b,
+                        this.registry.states[b.entity_id],
+                      ) || a.entity_id.localeCompare(b.entity_id),
+                );
+              if (tempCandidates.length > 0) {
+                slots.temperatureEntityId = tempCandidates[0].entity_id;
+              }
+
+              const humCandidate = sameDevice.find((source) => {
+                const id = source.entity_id;
+                if (
+                  !id.startsWith("sensor.") ||
+                  source.disabled_by != null ||
+                  !this.isVisibleEntity(source) ||
+                  claimed.has(id) ||
+                  userComposedSubs.has(id) ||
+                  manualTempHumidity.has(id)
+                ) {
+                  return false;
+                }
+                if (
+                  deviceClasses.get(id)?.value !== SensorDeviceClass.humidity
+                ) {
+                  return false;
+                }
+                const m = mappingOf?.(id);
+                if (
+                  m?.disabled ||
+                  m?.composedEntities?.length ||
+                  (m?.matterDeviceType &&
+                    m.matterDeviceType !== "humidity_sensor")
+                ) {
+                  return false;
+                }
+                return !testMatchers(
+                  this.dataProvider.filter.exclude,
+                  this.registry.devices[source.device_id],
+                  source,
+                  "any",
+                  {
+                    attributes: { device_class: SensorDeviceClass.humidity },
+                  },
+                  this.registry.labels,
+                );
+              });
+              if (humCandidate) {
+                slots.humidityEntityId = humCandidate.entity_id;
+              }
+            }
+
+            const stackedSiblings = listAirQualityCompanionEntityIds(
+              slots,
+              anchor.entity.entity_id,
+            );
+            if (stackedSiblings.length >= 1) {
+              airQualityGrouped.set(anchor.entity.entity_id, slots);
+              for (const siblingId of stackedSiblings) {
+                claimed.add(siblingId);
+              }
+            }
+          }
+
+          // Pass 3: Multi-Button Scene Controllers (event.* grouping) (#2).
+          const eventsByDevice = new Map<
+            string,
+            HomeAssistantEntityRegistry[]
+          >();
+          for (const entity of values(selected)) {
+            const entityId = entity.entity_id;
+            if (!entityId.startsWith("event.") || !entity.device_id) continue;
+            if (claimed.has(entityId) || userComposedSubs.has(entityId))
+              continue;
+            // Require an initial state so a stateless button 1 never becomes
+            // anchor and suppresses all stateful sibling buttons on the device.
+            if (!this.registry.states[entityId]) continue;
+            const mapping = mappingOf?.(entityId);
+            if (mapping?.disabled || mapping?.composedEntities?.length)
+              continue;
+            if (
+              mapping?.matterDeviceType &&
+              mapping.matterDeviceType !== "generic_switch"
+            ) {
+              continue;
+            }
+            const list = eventsByDevice.get(entity.device_id);
+            if (list) list.push(entity);
+            else eventsByDevice.set(entity.device_id, [entity]);
+          }
+
+          for (const candidates of eventsByDevice.values()) {
+            if (candidates.length < 2) continue;
+            candidates.sort((a, b) => {
+              const ka = eventButtonOrderKey(
+                a,
+                this.registry.states[a.entity_id],
+              );
+              const kb = eventButtonOrderKey(
+                b,
+                this.registry.states[b.entity_id],
+              );
+              if (ka[0] !== kb[0]) return ka[0] - kb[0];
+              return ka[1].localeCompare(kb[1], undefined, { numeric: true });
+            });
+            const capped = candidates.slice(0, MAX_COMPOSED_EVENT_BUTTONS);
+            const [anchor, ...rest] = capped;
+            const companionIds = rest.map((e) => e.entity_id);
+            eventGrouped.set(anchor.entity_id, companionIds);
+            for (const cid of companionIds) {
+              claimed.add(cid);
+            }
+          }
+        }
+
         const temperatures = values(selected)
           .flatMap((entity): TemperatureSource[] => {
             const entityId = entity.entity_id;
             if (
               !entityId.startsWith("sensor.") ||
+              claimed.has(entityId) ||
               deviceClasses.get(entityId)?.value !==
                 SensorDeviceClass.temperature
             ) {
@@ -1264,6 +1748,7 @@ export class BridgeRegistry {
           manualPressure: new Set(),
           sharingBattery,
           inferredClasses,
+          silent,
         };
         for (const { mapping, compose } of temperatures) {
           if (!compose) continue;
@@ -1333,6 +1818,9 @@ export class BridgeRegistry {
 
     this.filterDeviceClasses = deviceClasses;
     this._temperatureCompanions = grouped;
+    this._climateCompanionHumidity = climateHumidity;
+    this._airQualityCompanions = airQualityGrouped;
+    this._eventCompanions = eventGrouped;
     this._temperatureCompanionsSharingBattery = sharingBattery;
     this._inferredTemperatureCompanionClasses = inferredClasses;
     this._entities = entities;
@@ -1460,6 +1948,7 @@ export class BridgeRegistry {
         expected,
         blocked !== undefined,
         !manualId,
+        pass.silent,
       );
     }
     return undefined;
@@ -1544,7 +2033,9 @@ export class BridgeRegistry {
     expected: SensorDeviceClass.humidity | SensorDeviceClass.pressure,
     blocked: boolean,
     auto: boolean,
+    silent = false,
   ): void {
+    if (silent) return;
     if (!blocked) {
       const source = this.registry.entities[sourceId];
       const state = this.registry.states[sourceId];

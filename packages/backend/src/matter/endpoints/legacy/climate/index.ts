@@ -184,10 +184,12 @@ export function ClimateDevice(
     );
   }
 
-  // Check if current_humidity attribute exists (not just TARGET_HUMIDITY feature)
-  // Many devices report humidity without supporting target humidity control
+  // Check if current_humidity attribute exists, a companion humidityEntity is
+  // linked (manual or auto-discovered), or TARGET_HUMIDITY feature is present.
+  // Many devices report humidity without supporting target humidity control.
   const supportsHumidity =
     attributes.current_humidity != null ||
+    !!homeAssistantEntity.mapping?.humidityEntity ||
     testBit(supportedFeatures, ClimateDeviceFeature.TARGET_HUMIDITY);
   // Per-entity opt-out or implied by Apple Adaptive Temperature: skip OnOff so
   // room-level "off" voice commands don't turn the thermostat off alongside

@@ -56,6 +56,7 @@ import {
   MediaPlayerDevice,
   SpeakerMediaPlayerDevice,
 } from "./media-player/index.js";
+import { NumberDevice } from "./number/index.js";
 import { PumpEndpoint } from "./pump/index.js";
 import { RemoteDevice } from "./remote/index.js";
 import { SceneDevice } from "./scene/index.js";
@@ -83,6 +84,10 @@ import { PressureSensorType } from "./sensor/devices/pressure-sensor.js";
 import { RadonSensorType } from "./sensor/devices/radon-sensor.js";
 import { TemperatureSensorType } from "./sensor/devices/temperature-sensor.js";
 import { TvocSensorType } from "./sensor/devices/tvoc-sensor.js";
+import {
+  type AirQualityCompanions,
+  createUnifiedAirQualitySensorType,
+} from "./sensor/devices/unified-air-quality-sensor.js";
 import { SensorDevice } from "./sensor/index.js";
 import { SirenDevice } from "./siren/index.js";
 import { DimmablePlugInUnitType } from "./switch/dimmable-plugin-unit.js";
@@ -106,6 +111,8 @@ export interface LegacyEndpointOptions {
   cleaningModeOptions?: string[];
   /** Domain mappings registered by plugins (domain → MatterDeviceType key) */
   pluginDomainMappings?: Map<string, string>;
+  /** Unified multi-metric air quality companions stacked onto one 0x002C endpoint */
+  airQualityCompanions?: AirQualityCompanions;
 }
 
 export function createLegacyEndpointType(
@@ -167,6 +174,11 @@ export function createLegacyEndpointType(
       );
     } else if (domain === "climate") {
       type = ClimateDevice(ha, true, options?.appleAdaptiveTemperature);
+    } else if (domain === "sensor" && options?.airQualityCompanions) {
+      type = createUnifiedAirQualitySensorType(
+        ha,
+        options.airQualityCompanions,
+      );
     } else {
       const factory = deviceCtrs[domain];
       if (factory) {
@@ -322,6 +334,7 @@ const deviceCtrs: Partial<
   climate: ClimateDevice,
   input_boolean: SwitchDevice,
   input_button: InputButtonDevice,
+  input_number: NumberDevice,
   button: ButtonDevice,
   automation: AutomationDevice,
   script: ScriptDevice,
@@ -330,6 +343,7 @@ const deviceCtrs: Partial<
   scene: SceneDevice,
   siren: SirenDevice,
   media_player: MediaPlayerDevice,
+  number: NumberDevice,
   humidifier: HumidifierDevice,
   lawn_mower: LawnMowerDevice,
   vacuum: VacuumDevice,
@@ -351,7 +365,13 @@ const matterDeviceTypeFactories: Partial<
   >
 > = {
   on_off_light: (ha) => OnOffLightType.set({ homeAssistantEntity: ha }),
-  dimmable_light: (ha) => DimmableLightType.set({ homeAssistantEntity: ha }),
+  dimmable_light: (ha) => {
+    const domain = ha.entity.entity_id.split(".")[0];
+    if (domain === "number" || domain === "input_number") {
+      return NumberDevice(ha, "dimmable_light");
+    }
+    return DimmableLightType.set({ homeAssistantEntity: ha });
+  },
   color_temperature_light: (ha) =>
     ColorTemperatureLightType.set({ homeAssistantEntity: ha }),
   extended_color_light: (ha) =>
@@ -366,8 +386,13 @@ const matterDeviceTypeFactories: Partial<
   dishwasher: DishwasherEndpoint,
   laundry_washer: LaundryWasherEndpoint,
   laundry_dryer: LaundryDryerEndpoint,
-  dimmable_plugin_unit: (ha) =>
-    DimmablePlugInUnitType.set({ homeAssistantEntity: ha }),
+  dimmable_plugin_unit: (ha) => {
+    const domain = ha.entity.entity_id.split(".")[0];
+    if (domain === "number" || domain === "input_number") {
+      return NumberDevice(ha, "dimmable_plugin_unit");
+    }
+    return DimmablePlugInUnitType.set({ homeAssistantEntity: ha });
+  },
   // Expose as On/Off Light (0x0100, an OnOff server) so controllers show a
   // switch instead of a plug. Plain SwitchDevice is 0x010A (a plug), so the
   // override had no effect before (#380).

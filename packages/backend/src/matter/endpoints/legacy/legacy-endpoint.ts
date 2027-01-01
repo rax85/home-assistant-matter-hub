@@ -21,6 +21,7 @@ import {
 } from "../../endpoints/entity-endpoint.js";
 import { ComposedAirPurifierEndpoint } from "../composed/composed-air-purifier-endpoint.js";
 import { ComposedClimateFanEndpoint } from "../composed/composed-climate-fan-endpoint.js";
+import { ComposedEventEndpoint } from "../composed/composed-event-endpoint.js";
 import { ComposedSensorEndpoint } from "../composed/composed-sensor-endpoint.js";
 import { UserComposedEndpoint } from "../composed/user-composed-endpoint.js";
 import { asStandaloneEndpointType } from "../standalone-endpoint-type.js";
@@ -299,7 +300,47 @@ export class LegacyEndpoint extends EntityEndpoint {
       );
     }
 
+    // Auto-link same-device companion humidity sensor onto thermostats lacking
+    // native current_humidity (#5). Runs before ComposedClimateFanEndpoint too
+    // so both standalone thermostats and climate+fan devices receive humidity.
+    if (entityId.startsWith("climate.") && !effectiveMapping?.humidityEntity) {
+      const companionHum = registry.climateCompanionHumidity(entityId);
+      if (companionHum && companionHum !== entityId) {
+        effectiveMapping = {
+          ...effectiveMapping,
+          entityId: effectiveMapping?.entityId ?? entityId,
+          humidityEntity: companionHum,
+        };
+        logger.debug(
+          `Auto-assigned climate humidity ${companionHum} to ${entityId}`,
+        );
+      }
+    }
+
     if (!standalone && registry.isAutoComposedDevicesEnabled()) {
+      const eventCompanions = entityId.startsWith("event.")
+        ? registry.composedEventCompanions(entityId)
+        : undefined;
+      if (eventCompanions?.length) {
+        const composedAreaName = registry.getAreaName(entityId);
+        const composed = await ComposedEventEndpoint.create({
+          registry,
+          primaryEntityId: entityId,
+          companionEntityIds: eventCompanions,
+          batteryEntityId: effectiveMapping?.disableBatteryMapping
+            ? undefined
+            : effectiveMapping?.batteryEntity,
+          mapping: effectiveMapping,
+          customName: effectiveMapping?.customName,
+          areaName: composedAreaName,
+          endpointId,
+          identityAnchor,
+        });
+        if (composed) {
+          return composed as unknown as LegacyEndpoint;
+        }
+      }
+
       const temperatureCompanions = isTemperature
         ? registry.composedTemperatureCompanions(entityId)
         : undefined;
@@ -429,6 +470,13 @@ export class LegacyEndpoint extends EntityEndpoint {
       effectiveMapping,
     );
 
+    const airQualityCompanions =
+      !standalone &&
+      entityId.startsWith("sensor.") &&
+      registry.isAutoComposedDevicesEnabled()
+        ? registry.unifiedAirQualityCompanions(entityId)
+        : undefined;
+
     const areaName = registry.getAreaName(entityId);
     let type = createLegacyEndpointType(
       payload,
@@ -440,6 +488,7 @@ export class LegacyEndpoint extends EntityEndpoint {
           standalone === true && registry.isAppleAdaptiveTemperatureEnabled(),
         cleaningModeOptions,
         pluginDomainMappings,
+        airQualityCompanions,
       },
       identityAnchor,
     );
@@ -451,7 +500,18 @@ export class LegacyEndpoint extends EntityEndpoint {
       type = asStandaloneEndpointType(type);
     }
     const customName = effectiveMapping?.customName;
-    const mappedIds = getMappedEntityIds(effectiveMapping);
+    const aqCompanionIds = airQualityCompanions
+      ? registry.unifiedAirQualityCompanionIds(entityId)
+      : [];
+    const mappedIds =
+      aqCompanionIds.length > 0
+        ? [
+            ...new Set([
+              ...getMappedEntityIds(effectiveMapping),
+              ...aqCompanionIds,
+            ]),
+          ]
+        : getMappedEntityIds(effectiveMapping);
     // Snapshot what the vacuum clusters were built from, so the room switches
     // (#355) enumerate and dispatch against the same mapping/state. A fresh
     // object per create doubles as the recreation marker for the switches.

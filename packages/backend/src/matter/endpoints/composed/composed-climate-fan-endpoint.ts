@@ -133,17 +133,23 @@ export class ComposedClimateFanEndpoint extends ComposedEndpoint {
       },
     });
 
+    const mappedIds: string[] = [];
+    // The mapping fingerprint only counts a battery as built when the
+    // endpoint maps it, otherwise the auto-map retry rebuilds this endpoint
+    // on every sensor update (#461).
+    if (mapping.batteryEntity && !mapping.disableBatteryMapping) {
+      mappedIds.push(mapping.batteryEntity);
+    }
+    if (mapping.humidityEntity) {
+      mappedIds.push(mapping.humidityEntity);
+    }
+
     const endpoint = new ComposedClimateFanEndpoint(
       parentTypeWithState,
       primaryEntityId,
       endpointId,
       [climateSub, fanSub],
-      // The mapping fingerprint only counts a battery as built when the
-      // endpoint maps it, otherwise the auto-map retry rebuilds this endpoint
-      // on every sensor update (#461).
-      mapping.batteryEntity && !mapping.disableBatteryMapping
-        ? [mapping.batteryEntity]
-        : [],
+      mappedIds,
     );
     logger.info(`Created composed climate+fan endpoint ${primaryEntityId}`);
     return endpoint;

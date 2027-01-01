@@ -16,6 +16,7 @@ export enum SensorDeviceClass {
   energy = "energy",
   energy_storage = "energy_storage",
   enum = "enum",
+  formaldehyde = "formaldehyde",
   frequency = "frequency",
   gas = "gas",
   humidity = "humidity",

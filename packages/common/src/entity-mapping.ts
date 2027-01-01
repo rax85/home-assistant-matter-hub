@@ -1181,6 +1181,7 @@ export const domainToDefaultMatterTypes: Partial<
     "on_off_switch",
     "mounted_on_off_control",
   ],
+  input_number: ["dimmable_plugin_unit", "dimmable_light"],
   input_select: ["mode_select"],
   lawn_mower: ["robotic_lawn_mower"],
   input_button: ["generic_switch"],
@@ -1194,6 +1195,7 @@ export const domainToDefaultMatterTypes: Partial<
   ],
   lock: ["door_lock"],
   media_player: ["basic_video_player", "on_off_switch", "speaker"],
+  number: ["dimmable_plugin_unit", "dimmable_light"],
   scene: ["on_off_switch"],
   script: ["on_off_switch"],
   sensor: [

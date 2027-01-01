@@ -1,6 +1,7 @@
 export * from "./bridge-data.js";
 export * from "./bridge-export.js";
 export * from "./bridge-templates.js";
+export * from "./bridge-topology.js";
 export * from "./clusters/index.js";
 export * from "./controller-compat.js";
 export * from "./controller-profiles.js";

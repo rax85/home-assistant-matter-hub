@@ -16,6 +16,7 @@ import {
   type LightDeviceAttributes,
   LightDeviceColorMode,
   MediaPlayerDeviceFeature,
+  type NumberDeviceAttributes,
   type SensorDeviceAttributes,
   SensorDeviceClass,
   type VacuumDeviceAttributes,
@@ -180,6 +181,12 @@ const testEntities: Record<
     createEntity<SensorDeviceAttributes>("sensor.s19", "75", {
       device_class: SensorDeviceClass.battery,
     }),
+    createEntity<SensorDeviceAttributes>("sensor.s20", "40", {
+      device_class: SensorDeviceClass.formaldehyde,
+    }),
+    createEntity<SensorDeviceAttributes>("sensor.s21", "85", {
+      device_class: SensorDeviceClass.radon,
+    }),
   ],
   [HomeAssistantDomain.switch]: [createEntity("switch.sw1", "on")],
   [HomeAssistantDomain.automation]: [
@@ -191,10 +198,24 @@ const testEntities: Record<
     createEntity("input_boolean.input_boolean1", "on"),
   ],
   [HomeAssistantDomain.input_button]: [createEntity("input_button.ib1", "any")],
+  [HomeAssistantDomain.input_number]: [
+    createEntity<NumberDeviceAttributes>("input_number.in1", "50", {
+      min: 0,
+      max: 100,
+      step: 1,
+    }),
+  ],
   [HomeAssistantDomain.button]: [createEntity("button.b1", "any")],
   [HomeAssistantDomain.media_player]: [
     createEntity("media_player.m1", "on", {
       supported_features: MediaPlayerDeviceFeature.SELECT_SOURCE,
+    }),
+  ],
+  [HomeAssistantDomain.number]: [
+    createEntity<NumberDeviceAttributes>("number.n1", "25", {
+      min: 0,
+      max: 100,
+      step: 5,
     }),
   ],
   [HomeAssistantDomain.humidifier]: [

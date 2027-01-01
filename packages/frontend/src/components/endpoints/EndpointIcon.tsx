@@ -1,5 +1,6 @@
 import type { EndpointData } from "@home-assistant-matter-hub/common";
 import AcUnitIcon from "@mui/icons-material/AcUnit";
+import AirIcon from "@mui/icons-material/Air";
 import BlindsIcon from "@mui/icons-material/Blinds";
 import BoltIcon from "@mui/icons-material/Bolt";
 import CheckBoxIcon from "@mui/icons-material/CheckBox";
@@ -14,6 +15,7 @@ import SmartToyIcon from "@mui/icons-material/SmartToy";
 import SpeakerIcon from "@mui/icons-material/Speaker";
 import ThermostatIcon from "@mui/icons-material/Thermostat";
 import ToggleOnIcon from "@mui/icons-material/ToggleOn";
+import TuneIcon from "@mui/icons-material/Tune";
 import TvIcon from "@mui/icons-material/Tv";
 import WaterDamageIcon from "@mui/icons-material/WaterDamage";
 import WaterDropIcon from "@mui/icons-material/WaterDrop";
@@ -34,6 +36,12 @@ export const EndpointIcon = ({ endpoint }: EndpointIconProps) => {
         return <GroupWorkIcon />;
       case "OnOffPlugInUnit":
         return <ToggleOnIcon />;
+      case "DimmablePlugInUnit":
+        return <TuneIcon />;
+      case "AirQualitySensor":
+        return <AirIcon />;
+      case "GenericSwitch":
+        return <CheckBoxIcon />;
       case "OnOffLight":
       case "ExtendedColorLight":
       case "ColorTemperatureLight":
