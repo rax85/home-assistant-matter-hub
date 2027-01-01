@@ -1,3 +1,10 @@
+## [2.2.4](https://github.com/rax85/home-assistant-matter-hub/compare/v2.2.3...v2.2.4) (2027-01-01)
+
+
+### Features
+
+* **telemetry:** publish multi-bridge and global Home Assistant dashboard status entities ([682b5be](https://github.com/rax85/home-assistant-matter-hub/commit/682b5bea21aed267feb23e80e1f55de2ef0959fa))
+
 ## [2.2.3](https://github.com/rax85/home-assistant-matter-hub/compare/v2.2.2...v2.2.3) (2027-01-01)
 
 
